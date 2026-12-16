@@ -771,6 +771,12 @@ private fun PlaybackSettings(settings: AppSettings, vm: TvViewModel, openPage: (
         onClick = { vm.setProvider(settings.provider.next()) },
     )
     SettingCard(
+        title = "Remote control in other apps",
+        description = "Channel up/down, LAST, GUIDE and numbers keep working in YouTube TV and Spectrum. Turn on Cablebox in Android's Accessibility settings",
+        value = if (vm.remoteHandlerOn()) "On" else "Off",
+        onClick = { vm.openRemoteHandlerSettings() },
+    )
+    SettingCard(
         title = "Captions on by default",
         description = "Turn on subtitles or closed captions when a channel or video starts. CC switches them any time",
         toggle = settings.captionsByDefault,

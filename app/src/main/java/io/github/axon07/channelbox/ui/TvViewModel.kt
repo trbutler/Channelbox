@@ -61,6 +61,7 @@ import io.github.axon07.channelbox.data.ExternalChannel
 import io.github.axon07.channelbox.data.Provider
 import io.github.axon07.channelbox.data.TuneMethod
 import io.github.axon07.channelbox.system.ExternalTuner
+import io.github.axon07.channelbox.system.RemoteAccessibilityService
 
 /** A row of the groups menu. */
 sealed interface MenuRow {
@@ -1812,6 +1813,52 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         showBanner()
     }
 
+    // ---- Cablebox: remote keys from other apps (RemoteAccessibilityService) ---------------------
+
+    private val _guideToken = MutableStateFlow(0)
+    /** Goes up when the guide should open (GUIDE pressed in another app). */
+    val guideToken: StateFlow<Int> = _guideToken.asStateFlow()
+
+    /** A key pressed in YouTube TV, Spectrum… brought us forward: act once the lineup is loaded. */
+    /** True once a remote key from another app has started or reached us (see [resume]). */
+    private var remoteStart = false
+
+    fun remote(command: String, value: Int): Job {
+        remoteStart = true
+        return remoteCommand(command, value)
+    }
+
+    private fun remoteCommand(command: String, value: Int) = viewModelScope.launch {
+        if (command != RemoteAccessibilityService.CMD_GUIDE) allChannels.first { it.isNotEmpty() }
+        when (command) {
+            RemoteAccessibilityService.CMD_ZAP -> zap(value)
+            RemoteAccessibilityService.CMD_NUMBER -> if (!tuneNumber(value)) showToast("No channel $value")
+            RemoteAccessibilityService.CMD_LAST -> previousChannel()
+            RemoteAccessibilityService.CMD_GUIDE -> _guideToken.value++
+        }
+    }
+
+    /**
+     * Spectrum tuned a typed number itself (pass-through). If it's one of its channels, just follow
+     * along; anything else in our lineup (FAST, another app) we tune ourselves.
+     */
+    private fun followSpectrum(number: Int) {
+        val ch = allChannels.value.firstOrNull { it.number == number } ?: return
+        if (ExternalChannel.parse(ch.streamUrl)?.methodFor(provider()) is TuneMethod.SpectrumChannel) {
+            if (_current.value?.id != ch.id) makeCurrent(ch)
+        } else {
+            getApplication<Application>().startActivity(
+                android.content.Intent(getApplication(), io.github.axon07.channelbox.MainActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            tune(ch)
+        }
+    }
+
+    init {
+        viewModelScope.launch { RemoteAccessibilityService.observedNumbers.collect { followSpectrum(it) } }
+    }
+
     /** Makes [channel] the one on (LAST goes back to the old one) and saves it for next start. */
     private fun makeCurrent(channel: ChannelEntity) {
         previous = _current.value
@@ -1926,7 +1973,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             val locked = ov[channelKey(saved.id)]?.locked == true || ov[groupKey(originalGroup(saved.groupTitle))]?.locked == true
             if (locked) return
         }
-        tune(saved)
+        resume(saved)
     }
 
     suspend fun ensurePlaying() {
@@ -1938,7 +1985,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         if (lastId != null) {
             val ch = repo.findChannel(lastId, saved?.name, saved?.playlistId)
             if (ch != null && (unlocked || !isLocked(ch))) {
-                tune(ch)
+                resume(ch)
                 return
             }
         }
@@ -1947,7 +1994,19 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         val last = lastId
         // Starting up: never open on a locked channel (no PIN prompt for whoever turns the TV on).
         val usable = if (unlocked) list else list.filter { !isLocked(it) }.ifEmpty { list }
-        tune(usable.firstOrNull { it.id == last } ?: usable.first())
+        resume(usable.firstOrNull { it.id == last } ?: usable.first())
+    }
+
+    /**
+     * Start-up tuning of the last channel. Cablebox: when a remote key from another app started us
+     * (GUIDE, a number…), don't reopen the paid channel's app over it – just remember it as current.
+     */
+    private fun resume(channel: ChannelEntity) {
+        if (remoteStart && ExternalChannel.isExternal(channel.streamUrl)) {
+            if (_current.value == null) _current.value = channel
+        } else {
+            tune(channel)
+        }
     }
 
     fun onForeground() {
@@ -2109,6 +2168,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     fun setInvertChannelKeys(on: Boolean) = viewModelScope.launch { c.settings.setInvertChannelKeys(on) }
     fun setCaptionsByDefault(on: Boolean) = viewModelScope.launch { c.settings.setCaptionsByDefault(on) }
     fun setProvider(provider: Provider) = viewModelScope.launch { c.settings.setProvider(provider) }
+    fun remoteHandlerOn(): Boolean = RemoteAccessibilityService.isEnabled(getApplication())
+    fun openRemoteHandlerSettings() = RemoteAccessibilityService.openSettings(getApplication())
 
     /** Switches the app's language straight away. */
     fun setLanguage(code: String) = viewModelScope.launch {

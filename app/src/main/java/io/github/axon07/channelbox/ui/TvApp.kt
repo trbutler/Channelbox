@@ -171,6 +171,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     val refreshState by vm.refreshState.collectAsStateWithLifecycle()
     val playerStatus by vm.player.status.collectAsStateWithLifecycle()
     val bannerToken by vm.bannerToken.collectAsStateWithLifecycle()
+    val guideToken by vm.guideToken.collectAsStateWithLifecycle()
     val recordings by vm.recordings.collectAsStateWithLifecycle()
     val recordingKeys by vm.recordingKeys.collectAsStateWithLifecycle()
     val recordingChannels by vm.recordingChannels.collectAsStateWithLifecycle()
@@ -1060,6 +1061,10 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
 
     // ---- Timers --------------------------------------------------------------------------------
 
+    // Cablebox: GUIDE pressed while another app was on screen.
+    LaunchedEffect(guideToken) {
+        if (guideToken > 0) openGuide()
+    }
     LaunchedEffect(bannerToken) {
         if (bannerToken > 0) {
             bannerVisible = true

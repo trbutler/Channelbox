@@ -1,5 +1,6 @@
 package io.github.axon07.channelbox
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -7,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import android.content.res.Configuration
 import io.github.axon07.channelbox.system.AutoFrameRate
+import io.github.axon07.channelbox.system.RemoteAccessibilityService
 import io.github.axon07.channelbox.system.SetTopBox
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -33,6 +35,7 @@ class MainActivity : ComponentActivity() {
                 TvApp(vm)
             }
         }
+        if (savedInstanceState == null) handleRemote(intent)
         // Auto frame rate: follow the playing video's frame rate when switched on (waits a moment
         // so flicking through channels doesn't make the TV switch modes for every one).
         lifecycleScope.launch {
@@ -56,6 +59,18 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleRemote(intent)
+    }
+
+    /** Cablebox: a remote key pressed while another app was on screen (see RemoteAccessibilityService). */
+    private fun handleRemote(intent: Intent?) {
+        if (intent?.action != RemoteAccessibilityService.ACTION_REMOTE) return
+        val command = intent.getStringExtra(RemoteAccessibilityService.EXTRA_COMMAND) ?: return
+        vm.remote(command, intent.getIntExtra(RemoteAccessibilityService.EXTRA_VALUE, 0))
     }
 
     // The keyboard, a dialog or the share sheet can bring the bars back: hide them again.
