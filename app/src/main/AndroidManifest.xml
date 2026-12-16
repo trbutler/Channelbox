@@ -23,6 +23,13 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <!-- Cablebox: the apps that tune paid channels (package visibility, Android 11+). -->
+    <queries>
+        <package android:name="com.google.android.youtube.tvunplugged" />
+        <package android:name="com.TWCableTV" />
+        <package android:name="com.bamnetworks.mobile.android.gameday.atbat" />
+    </queries>
+
     <application
         android:name=".App"
         android:allowBackup="true"

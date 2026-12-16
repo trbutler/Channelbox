@@ -57,6 +57,10 @@ import io.github.axon07.channelbox.data.download
 import io.github.axon07.channelbox.system.VpnManager
 import io.github.axon07.channelbox.data.Catchup
 import io.github.axon07.channelbox.data.StreamSpec
+import io.github.axon07.channelbox.data.ExternalChannel
+import io.github.axon07.channelbox.data.Provider
+import io.github.axon07.channelbox.data.TuneMethod
+import io.github.axon07.channelbox.system.ExternalTuner
 
 /** A row of the groups menu. */
 sealed interface MenuRow {
@@ -132,6 +136,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     }
     val player = TvPlayer(app, c.http, playerOptions)
 
+    /** Cablebox: opens the apps that tune paid channels. */
+    private val externalTuner = ExternalTuner(app)
+
     /** Extra players for multi-view (released when multi-view closes). */
     fun newTilePlayer(): TvPlayer = TvPlayer(getApplication(), c.http, playerOptions, handleAudioFocus = false).also {
         it.storageSettings = { settings.value?.storage ?: StorageSettings() }
@@ -168,6 +175,11 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         .map { s -> s.playlists.filter { it.enabled }.mapTo(HashSet()) { it.id } }
         .distinctUntilChanged()
 
+    /** Cablebox: the service tuning paid channels; numbers it can't tune are hidden and skipped. */
+    private val activeProvider = c.settings.flow.map { it.provider }.distinctUntilChanged()
+
+    private fun provider(): Provider = settings.value?.provider ?: Provider.DEFAULT
+
     /** The playlists (names and order) for the groups menu, also only when they change. */
     private val playlistList = c.settings.flow.map { it.playlists }.distinctUntilChanged()
 
@@ -187,10 +199,13 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     fun originalGroup(shown: String): String = groupOriginals[shown] ?: shown
 
     /** The playlist's channels with your names, numbers and hidden items applied. */
-    val allChannels: StateFlow<List<ChannelEntity>> = combine(savedRows, overrides, enabledPlaylistIds) { saved, ov, live ->
+    val allChannels: StateFlow<List<ChannelEntity>> = combine(savedRows, overrides, enabledPlaylistIds, activeProvider) { saved, ov, live, provider ->
         // Only channels of playlists that exist and are on: a removed playlist disappears at once,
         // without waiting for the reload that deletes its rows.
-        val list = if (saved.all { playlistOf(it) in live }) saved else saved.filter { playlistOf(it) in live }
+        val onAir = if (saved.all { playlistOf(it) in live }) saved else saved.filter { playlistOf(it) in live }
+        // Cablebox: hide paid channels the active provider doesn't carry (guide, numbers and surf).
+        val list = if (onAir.none { ExternalChannel.isExternal(it.streamUrl) }) onAir
+            else onAir.filter { ExternalChannel.availableOn(it.streamUrl, provider) }
         if (ov.isEmpty()) {
             groupOriginals = emptyMap()
             return@combine list
@@ -670,6 +685,11 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      * Automatic checks stay silent unless there's a new version they haven't skipped.
      */
     fun checkForUpdates(manual: Boolean) {
+        // Cablebox builds never offer upstream Channelbox releases (they would replace the fork).
+        if (!io.github.axon07.channelbox.BuildConfig.UPDATES_ENABLED) {
+            if (manual) showToast("Updates for this box are installed by hand")
+            return
+        }
         if (_update.value is UpdateState.Checking || _update.value is UpdateState.Downloading) return
         viewModelScope.launch {
             _update.value = UpdateState.Checking
@@ -767,6 +787,10 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     /** Record (or stop recording) what's on the current channel now. */
     /** Smooth Streaming and udp:// / rtp:// channels can't be recorded yet: say so instead of adding a recording that fails. */
     private fun canRecord(ch: ChannelEntity): Boolean {
+        if (ExternalChannel.isExternal(ch.streamUrl)) {
+            showToast("${ch.name} plays in another app, which Channelbox can't record")
+            return false
+        }
         val spec = StreamSpecs.from(ch)
         if (recorder.canRecord(spec)) return true
         if (StreamSpecs.isUdp(spec.url)) showToast("${ch.name} is a multicast (udp/rtp) channel, which can't be recorded yet")
@@ -1058,7 +1082,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         if (on) {
             if (VpnManager.connect(getApplication(), n.vpnConfig, n.vpnAllApps)) {
                 showToast("VPN connected")
-                _current.value?.let { player.play(StreamSpecs.from(it)) } // reconnect through the tunnel
+                playCurrent() // reconnect through the tunnel
             }
         } else {
             VpnManager.disconnect()
@@ -1309,7 +1333,12 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     fun resumeLive() {
         endShift()
         libraryOpen = false
-        _current.value?.let { player.play(StreamSpecs.from(it)) }
+        playCurrent()
+    }
+
+    /** Plays the current channel again, unless another app is tuning it (cablebox). */
+    private fun playCurrent() {
+        _current.value?.takeUnless { ExternalChannel.isExternal(it.streamUrl) }?.let { player.play(StreamSpecs.from(it)) }
     }
 
     /**
@@ -1377,7 +1406,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 val fresh = list.firstOrNull { it.id == cur.id } ?: return@collect
                 if (fresh != cur) _current.value = fresh
                 // Links with a token that expires: the next reconnect uses the new one.
-                if (fresh.streamUrl != cur.streamUrl) player.updateLiveSource(StreamSpecs.from(fresh)) // ignored while rewound
+                if (fresh.streamUrl != cur.streamUrl && !ExternalChannel.isExternal(fresh.streamUrl)) {
+                    player.updateLiveSource(StreamSpecs.from(fresh)) // ignored while rewound
+                }
             }
         }
         player.storageSettings = { settings.value?.storage ?: StorageSettings() }
@@ -1571,7 +1602,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     /** Drop the buffer and jump to what's on now. */
     fun goLive() {
         endShift()
-        _current.value?.let { player.play(StreamSpecs.from(it)) }
+        playCurrent()
         showBanner()
     }
 
@@ -1760,6 +1791,10 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             requirePin("Enter your PIN to watch ${channel.name}", forChannel = true) { tune(channel) }
             return
         }
+        if (ExternalChannel.isExternal(channel.streamUrl)) {
+            tuneExternal(channel)
+            return
+        }
         if (_shift.value != null) {
             endShift()
             if (_current.value?.id == channel.id) {
@@ -1769,19 +1804,49 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (_current.value?.id != channel.id) {
-            previous = _current.value
-            _current.value = channel
+            makeCurrent(channel)
             player.play(StreamSpecs.from(channel))
-            val list = _filter.value
-            viewModelScope.launch {
-                c.settings.setLastChannel(channel)
-                // Next start opens it in the same list (e.g. Favourites), so ▲/▼ go through that list.
-                c.settings.setLastFilter(encodeFilter(list))
-            }
         } else if (!player.isLive) {
             player.play(StreamSpecs.from(channel))
         }
         showBanner()
+    }
+
+    /** Makes [channel] the one on (LAST goes back to the old one) and saves it for next start. */
+    private fun makeCurrent(channel: ChannelEntity) {
+        previous = _current.value
+        _current.value = channel
+        val list = _filter.value
+        viewModelScope.launch {
+            c.settings.setLastChannel(channel)
+            // Next start opens it in the same list (e.g. Favourites), so ▲/▼ go through that list.
+            c.settings.setLastFilter(encodeFilter(list))
+        }
+    }
+
+    /**
+     * Cablebox: a paid channel another app tunes (YouTube TV deep link, Spectrum, MLB app). Our player
+     * stops; current channel, LAST, the saved channel and the banner work as for any channel.
+     */
+    private fun tuneExternal(channel: ChannelEntity) {
+        if (_shift.value != null) endShift()
+        val provider = provider()
+        val method = ExternalChannel.parse(channel.streamUrl)?.methodFor(provider)
+        if (method == null) {
+            showToast("${channel.name} isn't available on ${provider.label}")
+            return
+        }
+        if (_current.value?.id != channel.id) makeCurrent(channel)
+        player.stop()
+        showBanner()
+        when (val result = externalTuner.launch(method)) {
+            ExternalTuner.Result.Launched ->
+                // Until the remote handler passes digits through, Spectrum opens on its own last channel.
+                if (method is TuneMethod.SpectrumChannel) showToast("Spectrum: channel ${method.channel}")
+            is ExternalTuner.Result.NotInstalled ->
+                showToast("${channel.name} needs ${ExternalChannel.appName(method)}, which isn't installed")
+            is ExternalTuner.Result.Failed -> showToast("Couldn't open ${channel.name}: ${result.message}")
+        }
     }
 
     fun showBanner() {
@@ -1886,6 +1951,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onForeground() {
+        // Cablebox: another app is tuning the current channel, so there's nothing of ours to resume.
+        if (ExternalChannel.isExternal(_current.value?.streamUrl)) return
         // Live TV paused (not yet playing the buffer): stay paused – restarting the live stream here
         // would play live behind the pause and use a second connection.
         val st = _shift.value
@@ -2041,6 +2108,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun setInvertChannelKeys(on: Boolean) = viewModelScope.launch { c.settings.setInvertChannelKeys(on) }
     fun setCaptionsByDefault(on: Boolean) = viewModelScope.launch { c.settings.setCaptionsByDefault(on) }
+    fun setProvider(provider: Provider) = viewModelScope.launch { c.settings.setProvider(provider) }
 
     /** Switches the app's language straight away. */
     fun setLanguage(code: String) = viewModelScope.launch {

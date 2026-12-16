@@ -9,7 +9,7 @@ plugins {
 
 // Release builds get their version from the git tag (see .github/workflows/release.yml):
 //   ./gradlew assembleRelease -PappVersionName=0.2.0   ->  versionName 0.2.0, versionCode 200
-val appVersionName = (findProperty("appVersionName") as String?)?.removePrefix("v") ?: "0.1.0"
+val appVersionName = (findProperty("appVersionName") as String?)?.removePrefix("v") ?: "0.10.9-cablebox.1"
 val appVersionCode = appVersionName.split('.', '-').take(3).map { it.toIntOrNull() ?: 0 }
     .let { (it + listOf(0, 0, 0)).take(3) }
     .let { (major, minor, patch) -> major * 10_000 + minor * 100 + patch }
@@ -23,14 +23,17 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "io.github.axon07.channelbox"
+        // Cablebox fork: its own app ID, so it installs beside (never over) stock Channelbox.
+        applicationId = "io.github.trbutler.cablebox"
         // 21 = Android 5.0, so old/cheap Android TV boxes still work.
         minSdk = 21
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
         // GitHub repo the in-app updater checks for new releases.
-        buildConfigField("String", "UPDATE_REPO", "\"Axon07/Channelbox\"")
+        buildConfigField("String", "UPDATE_REPO", "\"trbutler/Channelbox\"")
+        // Cablebox: no in-app updates (upstream releases would replace the fork).
+        buildConfigField("boolean", "UPDATES_ENABLED", "false")
     }
 
     signingConfigs {

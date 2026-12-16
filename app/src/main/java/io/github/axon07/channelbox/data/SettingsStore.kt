@@ -236,6 +236,8 @@ data class AppSettings(
     val invertChannelKeys: Boolean = false,
     /** Turn subtitles / closed captions on when a channel or video starts (off unless chosen). */
     val captionsByDefault: Boolean = false,
+    /** Cablebox: the service that tunes paid (external://tune/) channels. */
+    val provider: Provider = Provider.DEFAULT,
     /** App language ("en" = English). */
     val language: String = "en",
     val refreshHours: Int = 12,
@@ -334,6 +336,7 @@ class SettingsStore(private val context: Context) {
         val START_ON_WAKE = booleanPreferencesKey("start_on_wake")
         val INVERT_KEYS = booleanPreferencesKey("invert_channel_keys")
         val CAPTIONS_DEFAULT = booleanPreferencesKey("captions_by_default")
+        val PROVIDER = stringPreferencesKey("cablebox_provider")
         val LANGUAGE = stringPreferencesKey("language")
         val LAST_CHANNEL = stringPreferencesKey("last_channel")
         val LAST_FILTER = stringPreferencesKey("last_filter")
@@ -434,6 +437,7 @@ class SettingsStore(private val context: Context) {
         startOnWake = this[Keys.START_ON_WAKE] ?: false,
         invertChannelKeys = this[Keys.INVERT_KEYS] ?: false,
         captionsByDefault = this[Keys.CAPTIONS_DEFAULT] ?: false,
+        provider = Provider.fromKey(this[Keys.PROVIDER]),
         language = this[Keys.LANGUAGE] ?: "en",
         refreshHours = this[Keys.REFRESH_HOURS] ?: 12,
         refreshMinutes = this[Keys.REFRESH_MINUTES] ?: 0,
@@ -735,6 +739,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setStartOnWake(on: Boolean) = context.dataStore.edit { it[Keys.START_ON_WAKE] = on }
     suspend fun setInvertChannelKeys(on: Boolean) = context.dataStore.edit { it[Keys.INVERT_KEYS] = on }
     suspend fun setCaptionsByDefault(on: Boolean) = context.dataStore.edit { it[Keys.CAPTIONS_DEFAULT] = on }
+    suspend fun setProvider(provider: Provider) = context.dataStore.edit { it[Keys.PROVIDER] = provider.key }
     suspend fun setLanguage(code: String) = context.dataStore.edit { it[Keys.LANGUAGE] = code }
     suspend fun setLastChannel(id: String) = context.dataStore.edit { it[Keys.LAST_CHANNEL] = id }
 

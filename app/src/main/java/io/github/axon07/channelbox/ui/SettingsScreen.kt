@@ -1,6 +1,7 @@
 package io.github.axon07.channelbox.ui
 
 import io.github.axon07.channelbox.data.JellyfinSettings
+import io.github.axon07.channelbox.data.Provider
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.os.Build
@@ -763,6 +764,12 @@ private fun PlaybackSettings(settings: AppSettings, vm: TvViewModel, openPage: (
             onClick = { vm.setPipOnLeave(!settings.pipOnLeave) },
         )
     }
+    SettingCard(
+        title = "TV provider",
+        description = "The service that tunes the paid channels. Channels it doesn't carry are hidden and skipped",
+        value = settings.provider.label,
+        onClick = { vm.setProvider(settings.provider.next()) },
+    )
     SettingCard(
         title = "Captions on by default",
         description = "Turn on subtitles or closed captions when a channel or video starts. CC switches them any time",
