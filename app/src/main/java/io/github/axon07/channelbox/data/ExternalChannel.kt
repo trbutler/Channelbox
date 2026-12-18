@@ -37,8 +37,8 @@ data class LaunchSpec(val packages: List<String>, val uri: String? = null)
 
 object KnownApps {
     const val YOUTUBE_TV = "com.google.android.youtube.tvunplugged"
-    // Not yet checked on a box (Spectrum and MLB aren't installed on the test box).
-    const val SPECTRUM = "com.TWCableTV"
+    // Verified on the test box Dec 16-17, 2026: Spectrum TV for Android TV.
+    const val SPECTRUM = "com.spectrum.stva.androidtv"
     val aliases = mapOf("mlb" to listOf("com.bamnetworks.mobile.android.gameday.atbat"))
     val names = mapOf("mlb" to "the MLB app")
 }

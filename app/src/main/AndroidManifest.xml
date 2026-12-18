@@ -26,7 +26,7 @@
     <!-- Cablebox: the apps that tune paid channels (package visibility, Android 11+). -->
     <queries>
         <package android:name="com.google.android.youtube.tvunplugged" />
-        <package android:name="com.TWCableTV" />
+        <package android:name="com.spectrum.stva.androidtv" />
         <package android:name="com.bamnetworks.mobile.android.gameday.atbat" />
     </queries>
 

@@ -59,6 +59,7 @@ class ExternalChannelTest {
             LaunchSpec(listOf(KnownApps.YOUTUBE_TV), "https://tv.youtube.com/watch?v=BoRPzlkjwi4"),
             ExternalChannel.launchSpec(TuneMethod.YouTubeTv("BoRPzlkjwi4")),
         )
+        assertEquals("com.spectrum.stva.androidtv", KnownApps.SPECTRUM)
         assertEquals(LaunchSpec(listOf(KnownApps.SPECTRUM)), ExternalChannel.launchSpec(TuneMethod.SpectrumChannel(35)))
         assertEquals(KnownApps.aliases["mlb"], ExternalChannel.launchSpec(TuneMethod.App("mlb")).packages)
         assertEquals(listOf("com.example.tv"), ExternalChannel.launchSpec(TuneMethod.App("com.example.tv")).packages)
