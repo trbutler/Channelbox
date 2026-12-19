@@ -67,6 +67,22 @@ class RemoteRouterTest {
     }
 
     @Test
+    fun overlayOpensOverBothProviders() {
+        assertEquals(Key.OVERLAY, RemoteRouter.key(KeyEvent.KEYCODE_STAR))
+        listOf(KnownApps.YOUTUBE_TV, KnownApps.SPECTRUM).forEach {
+            assertEquals(Decision.CONSUME, decide(Key.OVERLAY, it))
+        }
+        assertEquals(Decision.CONSUME, decide(Key.OVERLAY, KnownApps.SPECTRUM, Provider.SPECTRUM))
+    }
+
+    @Test
+    fun overlayLeavesOtherAppsAlone() {
+        assertEquals(Decision.PASS, decide(Key.OVERLAY, "com.netflix.ninja"))
+        assertEquals(Decision.PASS, decide(Key.OVERLAY, me))
+        assertEquals(Decision.PASS, decide(Key.OVERLAY, null))
+    }
+
+    @Test
     fun digitBuffer() {
         val b = DigitBuffer()
         assertNull(b.add(2))

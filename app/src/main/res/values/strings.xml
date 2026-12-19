@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Cablebox</string>
-    <string name="remote_service_description">Lets channel up/down, LAST, GUIDE and the number keys change Cablebox channels while YouTube TV or Spectrum is on screen. It only looks at those remote buttons and which app is open.</string>
+    <string name="remote_service_description">Lets channel up/down, LAST, GUIDE and the number keys change Cablebox channels while YouTube TV or Spectrum is on screen, and the star key opens the guide over them. It only looks at those remote buttons and which app is open.</string>
 </resources>

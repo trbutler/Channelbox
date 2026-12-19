@@ -12,7 +12,9 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import io.github.axon07.channelbox.App
 import io.github.axon07.channelbox.MainActivity
+import io.github.axon07.channelbox.container
 import io.github.axon07.channelbox.data.DigitBuffer
+import io.github.axon07.channelbox.data.ExternalChannel
 import io.github.axon07.channelbox.data.Provider
 import io.github.axon07.channelbox.data.RemoteRouter
 import io.github.axon07.channelbox.data.RemoteRouter.Decision
@@ -27,9 +29,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Cablebox: makes CH±, LAST, GUIDE and the number keys work while YouTube TV, Spectrum or the MLB
- * app is on screen, and reclaims GUIDE from Google TV everywhere. Turned on in Android's
- * Accessibility settings (Settings → Remote control in other apps). See [RemoteRouter] for which
- * keys are taken and which pass through.
+ * app is on screen, reclaims GUIDE from Google TV everywhere, and opens the translucent guide
+ * overlay on the star key. Turned on in Android's Accessibility settings (Settings → Remote control
+ * in other apps). See [RemoteRouter] for which keys are taken and which pass through.
  */
 class RemoteAccessibilityService : AccessibilityService() {
 
@@ -55,6 +57,8 @@ class RemoteAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
+        // The guide overlay drives from here (its window is not focusable, so keys still arrive).
+        if (GuideOverlay.isShowing) return overlayKey(event)
         val key = RemoteRouter.key(event.keyCode)
         if (key == Key.OTHER) return false
         // The app on screen: the last window change, or ask (e.g. right after the service started).
@@ -80,8 +84,59 @@ class RemoteAccessibilityService : AccessibilityService() {
             Key.LAST -> command(CMD_LAST)
             // Google TV still sends GUIDE to its Home screen first: open our guide on top of it.
             Key.GUIDE -> handler.postDelayed({ command(CMD_GUIDE) }, GUIDE_DELAY_MS)
+            Key.OVERLAY -> showOverlay()
             Key.INFO, Key.OTHER -> Unit
         }
+    }
+
+    /** Keys while the guide overlay is showing: drive the selection; anything else stays live. */
+    private fun overlayKey(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return true
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_STAR ->
+                GuideOverlay.dismiss(this)
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN ->
+                GuideOverlay.move(this, -1)
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP ->
+                GuideOverlay.move(this, 1)
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
+                tuneOverlaySelection()
+            KeyEvent.KEYCODE_LAST_CHANNEL -> {
+                GuideOverlay.dismiss(this)
+                command(CMD_LAST)
+            }
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9, in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> {
+                // The provider never saw these digits (the overlay ate them), so always tune, never follow.
+                observing = false
+                GuideOverlay.typeDigit(this, RemoteRouter.digit(event.keyCode))?.let {
+                    GuideOverlay.dismiss(this)
+                    number(it)
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    /** Opens the translucent guide over the app on screen (or the full guide without the grant). */
+    private fun showOverlay() {
+        if (android.os.Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+            command(CMD_GUIDE)
+            return
+        }
+        scope.launch {
+            val list = container.repository.allChannels()
+                .filter { ExternalChannel.availableOn(it.streamUrl, provider) }
+                .sortedBy { it.number }
+            if (list.isEmpty() || !GuideOverlay.show(this@RemoteAccessibilityService, list)) command(CMD_GUIDE)
+        }
+    }
+
+    private fun tuneOverlaySelection() {
+        val tuned = GuideOverlay.currentNumber() ?: return
+        GuideOverlay.dismiss(this)
+        observing = false
+        number(tuned)
     }
 
     private fun number(n: Int) {
@@ -100,6 +155,7 @@ class RemoteAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(commit)
+        GuideOverlay.dismiss(this)
         scope.cancel()
         super.onDestroy()
     }

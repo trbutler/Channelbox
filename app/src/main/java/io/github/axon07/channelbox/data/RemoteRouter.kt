@@ -9,7 +9,7 @@ import android.view.KeyEvent
  */
 object RemoteRouter {
 
-    enum class Key { CHANNEL_UP, CHANNEL_DOWN, LAST, GUIDE, INFO, DIGIT, OTHER }
+    enum class Key { CHANNEL_UP, CHANNEL_DOWN, LAST, GUIDE, INFO, DIGIT, OVERLAY, OTHER }
 
     enum class Decision {
         /** Leave the key to the app on screen. */
@@ -30,6 +30,9 @@ object RemoteRouter {
         KeyEvent.KEYCODE_GUIDE -> Key.GUIDE
         KeyEvent.KEYCODE_INFO -> Key.INFO
         in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9, in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> Key.DIGIT
+        // Overlay trigger: the onn remote's star key. Single mapping point: if the on-box
+        // survey finds the star sends another code, change it here.
+        KeyEvent.KEYCODE_STAR -> Key.OVERLAY
         else -> Key.OTHER
     }
 
@@ -41,6 +44,8 @@ object RemoteRouter {
         // GUIDE always opens our grid. Google TV sends it Home before we see it, even in Cablebox,
         // so we take it everywhere and bring the guide back on top.
         key == Key.GUIDE -> Decision.CONSUME
+        // The guide overlay opens over the TV apps only; elsewhere the trigger key is left alone.
+        key == Key.OVERLAY -> if (foreground in tunerApps) Decision.CONSUME else Decision.PASS
         foreground == ownPackage -> Decision.PASS
         // Outside the TV apps (Netflix, Settings…) everything else is left alone.
         foreground !in tunerApps || key == Key.INFO -> Decision.PASS
