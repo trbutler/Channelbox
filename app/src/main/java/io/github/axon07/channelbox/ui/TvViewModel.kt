@@ -1546,6 +1546,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     /** Pause / resume live TV (Play/Pause on the remote). */
     fun playPauseLive() {
         val ch = _current.value ?: return
+        // Cablebox: another app is playing this channel – our player is empty, so there is
+        // nothing to pause (and pausing here would leave a phantom pause state behind it).
+        if (ExternalChannel.isExternal(ch.streamUrl)) return
         val st = _shift.value
         when {
             st != null && st.archiveFrom != null -> {
@@ -1834,6 +1837,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         val method = ExternalChannel.parse(channel.streamUrl)?.methodFor(provider)
         if (method == null) {
             showToast("${channel.name} isn't available on ${provider.label}")
+            _guideToken.value++
             return
         }
         if (_current.value?.id != channel.id) makeCurrent(channel)
@@ -1843,9 +1847,23 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             ExternalTuner.Result.Launched ->
                 // Until the remote handler passes digits through, Spectrum opens on its own last channel.
                 if (method is TuneMethod.SpectrumChannel) showToast("Spectrum: channel ${method.channel}")
-            is ExternalTuner.Result.NotInstalled ->
+            is ExternalTuner.Result.NotInstalled -> {
                 showToast("${channel.name} needs ${ExternalChannel.appName(method)}, which isn't installed")
-            is ExternalTuner.Result.Failed -> showToast("Couldn't open ${channel.name}: ${result.message}")
+                _guideToken.value++
+            }
+            is ExternalTuner.Result.Failed -> {
+                showToast("Couldn't open ${channel.name}: ${result.message}")
+                _guideToken.value++
+            }
+        }
+    }
+
+    /** Opens an installed app from the in-app apps list (cablebox). */
+    fun launchAppPackage(packageName: String) {
+        when (val result = externalTuner.launch(TuneMethod.App(packageName))) {
+            ExternalTuner.Result.Launched -> Unit
+            is ExternalTuner.Result.NotInstalled -> showToast("Couldn't open that app – it may have been removed")
+            is ExternalTuner.Result.Failed -> showToast("Couldn't open that app: ${result.message}")
         }
     }
 
@@ -1950,9 +1968,21 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         tune(usable.firstOrNull { it.id == last } ?: usable.first())
     }
 
+    /**
+     * Bumped when the guide should open instead of full-screen TV: coming back with an
+     * external channel on (our player is empty, so there is no picture), or an external
+     * tune failed (staying on the player would show the same empty screen).
+     */
+    private val _guideToken = MutableStateFlow(0)
+    val guideToken: StateFlow<Int> = _guideToken.asStateFlow()
+
     fun onForeground() {
         // Cablebox: another app is tuning the current channel, so there's nothing of ours to resume.
-        if (ExternalChannel.isExternal(_current.value?.streamUrl)) return
+        // The player is empty, so the guide opens instead of the black full-screen PlayerView.
+        if (ExternalChannel.isExternal(_current.value?.streamUrl)) {
+            _guideToken.value++
+            return
+        }
         // Live TV paused (not yet playing the buffer): stay paused – restarting the live stream here
         // would play live behind the pause and use a second connection.
         val st = _shift.value

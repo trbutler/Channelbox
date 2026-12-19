@@ -54,9 +54,10 @@ import java.util.Locale
 
 /**
  * Left-hand menu over the guide: a slim rail of shortcuts (Search, Movies, TV Shows, Recordings,
- * Multi-view, Settings) beside the channel groups (one section per playlist when there are several).
+ * Multi-view, Settings, Apps, System) beside the channel groups (one section per playlist when
+ * there are several).
  * Index layout: 0 until rows.size = group rows, then +0 Multi-view, +1 Recordings, +2 Settings,
- * +3 Movies, +4 TV Shows, +5 Search.
+ * +3 Movies, +4 TV Shows, +5 Search, +6 Live TV, +7 Apps, +8 System settings.
  */
 @Composable
 fun GroupsPanel(
@@ -102,6 +103,10 @@ fun GroupsPanel(
             if (showCount > 0) RailItem("TV Shows", AppIcons.Tv, selected == n + 4) { onSelect(n + 4) }
             RailItem(if (recordingCount > 0) "Recordings ($recordingCount)" else "Recordings", AppIcons.Record, selected == n + 1) { onSelect(n + 1) }
             RailItem("Settings", AppIcons.Settings, selected == n + 2) { onSelect(n + 2) }
+            // Cablebox: with the stock launcher disabled these are the way into the box's apps
+            // and Android's settings.
+            RailItem("Apps", AppIcons.Grid, selected == n + 7) { onSelect(n + 7) }
+            RailItem("System", AppIcons.Sliders, selected == n + 8) { onSelect(n + 8) }
         }
         // Groups.
         if (showGroups) LazyColumn(
