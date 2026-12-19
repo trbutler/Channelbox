@@ -811,7 +811,8 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                 // Cablebox: on an external channel OK goes back to the provider – the bar
                 // would sit over our empty player.
                 current != null -> {
-                    if (ExternalChannel.isExternal(current.streamUrl)) vm.tune(current)
+                    val cur = current
+                    if (cur != null && ExternalChannel.isExternal(cur.streamUrl)) vm.tune(cur)
                     else {
                         bannerVisible = false
                         liveFocus = LiveSlot.PAUSE
