@@ -2,6 +2,7 @@ package io.github.axon07.channelbox.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,7 +77,8 @@ fun AppsScreen(
                             .fillMaxWidth()
                             .height(58.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) Palette.Selected else androidx.compose.ui.graphics.Color(0x0AFFFFFF))
+                            .background(if (isSelected) androidx.compose.ui.graphics.Color(0x21FFFFFF) else androidx.compose.ui.graphics.Color(0x0AFFFFFF))
+                            .border(if (isSelected) 1.5.dp else 0.dp, if (isSelected) Palette.Accent else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(8.dp))
                             .tap { onOpen(entry) }
                             .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
