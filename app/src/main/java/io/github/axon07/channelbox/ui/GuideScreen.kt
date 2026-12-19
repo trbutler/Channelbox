@@ -2,6 +2,7 @@ package io.github.axon07.channelbox.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -163,10 +164,16 @@ fun GuideScreen(
     onShift: (Long) -> Unit,
     onNow: () -> Unit,
     onClose: () -> Unit,
+    /**
+     * What's on now in place of the live picture. Cablebox: the preview is a transparent hole
+     * for the player, but nothing plays while another app tunes the channel – the caller draws
+     * a placeholder (logo + now playing) instead.
+     */
+    previewContent: (@Composable () -> Unit)? = null,
 ) {
     // Every row of this list uses the same column sizes (channel numbers as wide as the longest).
     androidx.compose.runtime.CompositionLocalProvider(LocalGuideMetrics provides guideMetricsFor(channels)) {
-        GuideScreenContent(state = state, channels = channels, programs = programs, filterLabel = filterLabel, guideStart = guideStart, now = now, playingId = playingId, favorites = favorites, recordingKeys = recordingKeys, canCatchUp = canCatchUp, timeFormat = timeFormat, onTune = onTune, onProgram = onProgram, onMenu = onMenu, onGroups = onGroups, onShift = onShift, onNow = onNow, onClose = onClose)
+        GuideScreenContent(state = state, channels = channels, programs = programs, filterLabel = filterLabel, guideStart = guideStart, now = now, playingId = playingId, favorites = favorites, recordingKeys = recordingKeys, canCatchUp = canCatchUp, timeFormat = timeFormat, onTune = onTune, onProgram = onProgram, onMenu = onMenu, onGroups = onGroups, onShift = onShift, onNow = onNow, onClose = onClose, previewContent = previewContent)
     }
 }
 
@@ -190,6 +197,7 @@ private fun GuideScreenContent(
     onShift: (Long) -> Unit,
     onNow: () -> Unit,
     onClose: () -> Unit,
+    previewContent: (@Composable () -> Unit)?,
 ) {
     val m = guideMetrics()
     LaunchedEffect(state.row, channels.size) {
@@ -241,7 +249,18 @@ private fun GuideScreenContent(
                 }
             }
             // Transparent: the live video shows through here. Tapping it goes back to full screen.
-            Box(Modifier.width(m.previewWidth + m.previewPadding * 2).fillMaxHeight().tap(onClick = onClose))
+            // Cablebox: with an external channel on, nothing plays behind the hole, so the caller
+            // draws a placeholder (logo + now playing) on the guide's own colour instead.
+            Box(
+                Modifier
+                    .width(m.previewWidth + m.previewPadding * 2)
+                    .fillMaxHeight()
+                    .background(if (previewContent != null) Palette.Background else Color.Transparent)
+                    .tap(onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) {
+                previewContent?.invoke()
+            }
         }
 
         // Time ruler with the clock on the left (tap it to jump back to now).
@@ -318,6 +337,50 @@ private fun GuideScreenContent(
                     onMenu = { p -> onMenu(ch, p) },
                 )
             }
+        }
+    }
+}
+
+/**
+ * Cablebox: what the guide's preview corner shows while another app tunes the channel –
+ * the channel logo, which provider has it on, and what's on now when the guide knows.
+ */
+@Composable
+fun ExternalPreview(
+    channel: ChannelEntity,
+    program: ProgramEntity?,
+    providerLabel: String,
+    timeFormat: (Long) -> String,
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        ChannelLogo(
+            channel.logoUrl, channel.name,
+            Modifier.size(width = 96.dp, height = 54.dp),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            channel.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.Text,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Text(providerLabel, fontSize = 11.sp, color = Palette.TextDim, maxLines = 1)
+        if (program != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                program.title, fontSize = 12.sp, color = Palette.Accent,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "${timeFormat(program.start)} – ${timeFormat(program.stop)}",
+                fontSize = 11.sp, color = Palette.TextDim, maxLines = 1,
+            )
+        } else {
+            Text("No programme information", fontSize = 11.sp, color = Palette.TextDim, maxLines = 1)
         }
     }
 }

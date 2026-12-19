@@ -28,6 +28,15 @@
         <package android:name="com.google.android.youtube.tvunplugged" />
         <package android:name="com.spectrum.stva.androidtv" />
         <package android:name="com.bamnetworks.mobile.android.gameday.atbat" />
+        <!-- Cablebox: the in-app apps list finds every TV app (package visibility, Android 11+). -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

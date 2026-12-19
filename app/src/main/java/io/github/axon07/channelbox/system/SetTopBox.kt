@@ -85,6 +85,19 @@ object SetTopBox {
         false
     }
 
+    /**
+     * Opens Android's system settings. Cablebox: with the stock launcher disabled there may be
+     * no other way into Settings, so the guide's shortcut rail links here.
+     */
+    fun openSystemSettings(context: Context): Boolean = try {
+        context.startActivity(
+            Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        true
+    } catch (e: ActivityNotFoundException) {
+        false
+    }
+
     /** Restarts Channelbox (used after changing proxy / DNS settings). */
     fun restart(context: Context) {
         context.startActivity(
