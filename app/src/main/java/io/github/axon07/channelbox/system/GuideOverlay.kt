@@ -16,8 +16,8 @@ import android.widget.TextView
 import io.github.axon07.channelbox.data.ChannelEntity
 
 /**
- * Cablebox: the guide as a translucent overlay drawn over YouTube TV or Spectrum, so surfing
- * doesn't bounce through Cablebox. The provider video keeps playing underneath. The window is not
+ * Cablebox: the guide as a translucent side panel drawn over YouTube TV or Spectrum, so surfing
+ * doesn't bounce through Cablebox. The provider video keeps playing beside it. The window is not
  * focusable on purpose: keys keep flowing to the app on screen, where [RemoteAccessibilityService]
  * sees them first and drives the selection (up/down to move, OK to tune, Back to close, digits to
  * jump). Tuning reuses the normal number path, so YouTube TV retunes behind the overlay and the
@@ -79,13 +79,16 @@ object GuideOverlay {
         })
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else WindowManager.LayoutParams.TYPE_PHONE
+        // Side panel, not full screen: the provider video stays visible on the right.
+        val width = (400 * density).toInt()
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
+            width,
             WindowManager.LayoutParams.MATCH_PARENT,
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT,
         )
+        params.gravity = Gravity.START or Gravity.TOP
         params.title = "CableboxGuide"
         wm.addView(panel, params)
         root = panel

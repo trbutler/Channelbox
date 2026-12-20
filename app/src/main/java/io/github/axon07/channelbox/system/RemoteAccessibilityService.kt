@@ -91,7 +91,7 @@ class RemoteAccessibilityService : AccessibilityService() {
 
     /** Keys while the guide overlay is showing: drive the selection; anything else stays live. */
     private fun overlayKey(event: KeyEvent): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN) return true
+        if (event.action != KeyEvent.ACTION_DOWN) return isOverlayKey(event.keyCode)
         when (event.keyCode) {
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_STAR ->
                 GuideOverlay.dismiss(this)
@@ -116,6 +116,18 @@ class RemoteAccessibilityService : AccessibilityService() {
             else -> return false
         }
         return true
+    }
+
+    /** Keys the overlay handles on ACTION_DOWN (and so consumes the matching ACTION_UP for). */
+    private fun isOverlayKey(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_STAR,
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+        KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
+        KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
+        KeyEvent.KEYCODE_LAST_CHANNEL -> true
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9, in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> true
+        else -> false
     }
 
     /** Opens the translucent guide over the app on screen (or the full guide without the grant). */
