@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import io.github.axon07.channelbox.data.RemoteRouter.Decision
 import io.github.axon07.channelbox.data.RemoteRouter.Key
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -73,6 +74,23 @@ class RemoteRouterTest {
             assertEquals(Decision.CONSUME, decide(Key.OVERLAY, it))
         }
         assertEquals(Decision.CONSUME, decide(Key.OVERLAY, KnownApps.SPECTRUM, Provider.SPECTRUM))
+    }
+
+    @Test
+    fun overlayDrivesOnlyItsOwnKeys() {
+        listOf(
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_STAR,
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
+            KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
+            KeyEvent.KEYCODE_LAST_CHANNEL, KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_NUMPAD_3,
+        ).forEach { assertTrue("overlay drives $it", RemoteRouter.overlayHandles(it)) }
+        // Volume, power, home and menu pass through, even with the overlay open.
+        listOf(
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE,
+            KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_MENU,
+        ).forEach { assertFalse("overlay leaves $it alone", RemoteRouter.overlayHandles(it)) }
     }
 
     @Test

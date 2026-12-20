@@ -39,6 +39,22 @@ object RemoteRouter {
     fun digit(keyCode: Int): Int =
         if (keyCode >= KeyEvent.KEYCODE_NUMPAD_0) keyCode - KeyEvent.KEYCODE_NUMPAD_0 else keyCode - KeyEvent.KEYCODE_0
 
+    /**
+     * Key codes the guide overlay drives while it is showing (move, tune, close, digits).
+     * The service consumes ACTION_UP only for these; every other key (volume, power, home)
+     * passes through untouched so release handling in the provider keeps working.
+     */
+    fun overlayHandles(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_STAR,
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+        KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
+        KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
+        KeyEvent.KEYCODE_LAST_CHANNEL -> true
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9, in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> true
+        else -> false
+    }
+
     fun decide(key: Key, foreground: String?, ownPackage: String, provider: Provider): Decision = when {
         key == Key.OTHER || foreground == null -> Decision.PASS
         // GUIDE always opens our grid. Google TV sends it Home before we see it, even in Cablebox,
