@@ -70,6 +70,8 @@ enum class Mode {
     VOD,
     /** Search the guide (normal focus). */
     SEARCH,
+    /** Find a Show: where a title streams (normal focus). */
+    FIND,
     /** Organise many channels / groups at once (normal focus). */
     ORGANISE,
 }
@@ -100,6 +102,7 @@ private val HANDLED_KEYS = OK_KEYS + RECORD_KEYS + setOf(
     AndroidKeyEvent.KEYCODE_CHANNEL_UP, AndroidKeyEvent.KEYCODE_CHANNEL_DOWN,
     AndroidKeyEvent.KEYCODE_PAGE_UP, AndroidKeyEvent.KEYCODE_PAGE_DOWN,
     AndroidKeyEvent.KEYCODE_INFO, AndroidKeyEvent.KEYCODE_GUIDE, AndroidKeyEvent.KEYCODE_MENU,
+    AndroidKeyEvent.KEYCODE_SEARCH,
     AndroidKeyEvent.KEYCODE_LAST_CHANNEL,
     AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, AndroidKeyEvent.KEYCODE_MEDIA_PLAY, AndroidKeyEvent.KEYCODE_MEDIA_PAUSE,
     AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD, AndroidKeyEvent.KEYCODE_MEDIA_REWIND,
@@ -416,14 +419,21 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     val tileShows = rowCount + 4
     val tileSearch = rowCount + 5
     val tileLive = rowCount + 6
+    val tileFind = rowCount + 7
     val guideSearch = remember { GuideSearchState() }
+    val findShow = remember { FindShowState() }
+    var findReturn by remember { mutableStateOf(Mode.GUIDE) }
 
     fun openSearch() {
         mode = Mode.SEARCH
     }
+    fun openFind() {
+        findReturn = if (mode == Mode.FIND) findReturn else mode
+        mode = Mode.FIND
+    }
     // The shortcut rail, top to bottom (matches GroupsPanel).
     val railTiles = listOfNotNull(
-        tileSearch, tileLive, tileMovies.takeIf { movieCount > 0 }, tileShows.takeIf { showCount > 0 },
+        tileFind, tileSearch, tileLive, tileMovies.takeIf { movieCount > 0 }, tileShows.takeIf { showCount > 0 },
         rowCount + 1, rowCount + 2, // Recordings, Settings (Multi-view: hold OK or the green button while watching)
     )
 
@@ -443,6 +453,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
             i == tileMovies -> openVod(VodKind.MOVIE)
             i == tileShows -> openVod(VodKind.SERIES)
             i == tileSearch -> openSearch()
+            i == tileFind -> openFind()
             // Live TV: back to the guide on the group you were on.
             i == tileLive -> mode = Mode.GUIDE
             i < rowCount -> when (val row = menuRows[i]) {
@@ -571,7 +582,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
             RemoteAction.GROUPS -> openGroups()
             RemoteAction.INFO -> if (bannerVisible) bannerVisible = false else vm.showBanner()
             RemoteAction.OPTIONS -> openOptions()
-            RemoteAction.SEARCH -> openSearch()
+            RemoteAction.SEARCH -> openFind()
             RemoteAction.FAVOURITE -> current?.let { vm.toggleFavorite(it) }
             RemoteAction.PLAY_PAUSE -> vm.playPauseLive()
             RemoteAction.REWIND -> vm.skipLive(-REWIND_STEP)
@@ -867,7 +878,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                     if (bannerVisible) bannerVisible = false else vm.showBanner()
                 }
                 AndroidKeyEvent.KEYCODE_GUIDE -> openGuide()
-                AndroidKeyEvent.KEYCODE_SEARCH -> openSearch()
+                AndroidKeyEvent.KEYCODE_SEARCH -> openFind()
                 AndroidKeyEvent.KEYCODE_MENU -> openOptions()
                 AndroidKeyEvent.KEYCODE_LAST_CHANNEL -> vm.previousChannel()
                 in RECORD_KEYS -> vm.toggleRecordCurrent()
@@ -913,6 +924,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> guide.moveHorizontal(1, channel, guidePrograms, vm)
                     AndroidKeyEvent.KEYCODE_GUIDE -> mode = Mode.PLAYER
                     AndroidKeyEvent.KEYCODE_MENU -> openGroups()
+                    AndroidKeyEvent.KEYCODE_SEARCH -> openFind()
                     in RECORD_KEYS -> {
                         val p = guide.programAt(channel, guidePrograms)
                         if (channel != null && p != null) vm.toggleRecordProgram(channel, p)
@@ -977,6 +989,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                 }
                 AndroidKeyEvent.KEYCODE_MENU -> mode = Mode.GUIDE
                 AndroidKeyEvent.KEYCODE_GUIDE -> mode = Mode.PLAYER
+                AndroidKeyEvent.KEYCODE_SEARCH -> openFind()
                 else -> return false
             }
             Mode.RECORDINGS -> {
@@ -1216,6 +1229,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
             Mode.MULTIVIEW -> if (multiPicking && multi.count > 0) multiPicking = false else closeMultiView()
             Mode.SETTINGS -> if (!settings.hasSource) mode = Mode.SETUP else openGroups(tile = 2)
             Mode.SEARCH -> openGroups(tile = 5)
+            Mode.FIND -> if (findShow.picked != null) findShow.picked = null else mode = findReturn
             Mode.ORGANISE -> mode = organiseReturn
             Mode.VOD -> when {
                 vodResume != null -> {
@@ -1376,6 +1390,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                             guide.focusTime = t
                         },
                         onClose = { mode = Mode.PLAYER },
+                        onFind = { openFind() },
                     )
                 }
                 // The TV guide is still loading behind the scenes.
@@ -1567,6 +1582,21 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                 onShow = { item ->
                     openVod(VodKind.SERIES)
                     vodBrowser.openShow(item)
+                },
+            )
+            Mode.FIND -> FindShowScreen(
+                state = findShow,
+                vm = vm,
+                timeFormat = timeFormat,
+                onTune = { ch ->
+                    // An external channel launches another app. Stay on this screen so Back returns here
+                    // instead of the empty player (a black screen when the last channel is external).
+                    if (io.github.axon07.channelbox.data.ExternalChannel.isExternal(ch.streamUrl)) vm.tune(ch)
+                    else tuneAndWatch(ch)
+                },
+                onOpen = { row ->
+                    val title = findShow.picked?.name ?: findShow.query
+                    vm.openWatch(row, title)?.let { vm.showToast(it) }
                 },
             )
             Mode.VOD -> {

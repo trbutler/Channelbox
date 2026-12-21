@@ -58,8 +58,15 @@ import io.github.axon07.channelbox.system.VpnManager
 import io.github.axon07.channelbox.data.Catchup
 import io.github.axon07.channelbox.data.StreamSpec
 import io.github.axon07.channelbox.data.ExternalChannel
+import io.github.axon07.channelbox.data.FindLookup
 import io.github.axon07.channelbox.data.Provider
+import io.github.axon07.channelbox.data.RankedOffer
+import io.github.axon07.channelbox.data.ShowFinder
+import io.github.axon07.channelbox.data.TitleHit
+import io.github.axon07.channelbox.data.TmdbClient
+import io.github.axon07.channelbox.data.TmdbKey
 import io.github.axon07.channelbox.data.TuneMethod
+import io.github.axon07.channelbox.data.LookupRefusal
 import io.github.axon07.channelbox.system.ExternalTuner
 
 /** A row of the groups menu. */
@@ -138,6 +145,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Cablebox: opens the apps that tune paid channels. */
     private val externalTuner = ExternalTuner(app)
+    private val tmdb = TmdbClient(c.http) { TmdbKey.read(app) }
 
     /** Extra players for multi-view (released when multi-view closes). */
     fun newTilePlayer(): TvPlayer = TvPlayer(getApplication(), c.http, playerOptions, handleAudioFocus = false).also {
@@ -1517,6 +1525,70 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         return repo.searchPrograms(q, System.currentTimeMillis() - 6 * HOUR)
             .flatMap { p -> byGuide[p.epgId].orEmpty().map { GuideHit(it, p) } }
             .take(200)
+    }
+
+    /** Title search for Find a Show. The message names the failure and never the request. */
+    suspend fun findTitles(query: String): FindLookup = tmdb.search(query)
+
+    /**
+     * Where [hit] streams in the US, active provider first. [LookupRefusal] when the lookup
+     * itself fails (no key, refusal, unexpected answer). An empty list means no US providers.
+     */
+    suspend fun whereToWatch(hit: TitleHit): List<RankedOffer> = try {
+        ShowFinder.rank(tmdb.providers(hit), provider(), installedWatchPackages())
+    } catch (e: LookupRefusal) {
+        throw e
+    } catch (e: java.io.IOException) {
+        throw LookupRefusal("Couldn't reach the show lookup")
+    }
+
+    /** Programmes matching [title] on channels the active provider carries, nearest airing first. */
+    suspend fun lineupAnswers(title: String): List<GuideHit> {
+        val active = provider()
+        val now = System.currentTimeMillis()
+        return searchGuide(title)
+            .filter { ExternalChannel.availableOn(it.channel.streamUrl, active) }
+            .sortedBy { hit ->
+                val p = hit.program
+                when {
+                    p.start <= now && now < p.stop -> 0L
+                    p.start >= now -> p.start - now
+                    else -> Long.MAX_VALUE / 4 + (now - p.start)
+                }
+            }
+            .distinctBy { it.channel.id }
+            .take(3)
+    }
+
+    /** Opens the app for [row], or its store page when it isn't installed. A string is a failure. */
+    fun openWatch(row: RankedOffer, title: String): String? {
+        val app = row.app ?: return "${row.offer.name} has no app on this box"
+        if (!row.installed) {
+            return when (val result = externalTuner.openStore(app.packages.first())) {
+                ExternalTuner.Result.Launched -> null
+                is ExternalTuner.Result.Failed -> "Couldn't open the store: ${result.message}"
+                is ExternalTuner.Result.NotInstalled -> "Couldn't open the store"
+            }
+        }
+        val uri = ShowFinder.searchUri(app, title)
+        return when (val result = externalTuner.openApp(app.packages, uri, title)) {
+            ExternalTuner.Result.Launched -> null
+            is ExternalTuner.Result.NotInstalled -> "${app.label} isn't installed"
+            is ExternalTuner.Result.Failed -> "Couldn't open ${app.label}: ${result.message}"
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installedWatchPackages(): Set<String> {
+        val pm = getApplication<Application>().packageManager
+        return ShowFinder.apps.flatMap { it.packages }.filter { pkg ->
+            try {
+                pm.getPackageInfo(pkg, 0)
+                true
+            } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
+                false
+            }
+        }.toSet()
     }
 
     // ---- Pause live TV ---------------------------------------------------------------------

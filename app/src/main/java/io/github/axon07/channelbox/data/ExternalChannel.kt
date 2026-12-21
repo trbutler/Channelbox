@@ -37,8 +37,10 @@ data class LaunchSpec(val packages: List<String>, val uri: String? = null)
 
 object KnownApps {
     const val YOUTUBE_TV = "com.google.android.youtube.tvunplugged"
-    // Not yet checked on a box (Spectrum and MLB aren't installed on the test box).
-    const val SPECTRUM = "com.TWCableTV"
+    /** Spectrum TV on the test box. */
+    const val SPECTRUM = "com.spectrum.stva.androidtv"
+    /** The package named before the test box had Spectrum TV installed. Tried if [SPECTRUM] is absent. */
+    const val SPECTRUM_LEGACY = "com.TWCableTV"
     val aliases = mapOf("mlb" to listOf("com.bamnetworks.mobile.android.gameday.atbat"))
     val names = mapOf("mlb" to "the MLB app")
 }
@@ -78,7 +80,7 @@ data class ExternalChannel(val number: Int, val methods: Map<Provider, TuneMetho
 
         fun launchSpec(method: TuneMethod): LaunchSpec = when (method) {
             is TuneMethod.YouTubeTv -> LaunchSpec(listOf(KnownApps.YOUTUBE_TV), "https://tv.youtube.com/watch?v=" + method.code)
-            is TuneMethod.SpectrumChannel -> LaunchSpec(listOf(KnownApps.SPECTRUM))
+            is TuneMethod.SpectrumChannel -> LaunchSpec(listOf(KnownApps.SPECTRUM, KnownApps.SPECTRUM_LEGACY))
             is TuneMethod.App -> LaunchSpec(KnownApps.aliases[method.target] ?: listOf(method.target))
         }
 

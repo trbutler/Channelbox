@@ -163,10 +163,11 @@ fun GuideScreen(
     onShift: (Long) -> Unit,
     onNow: () -> Unit,
     onClose: () -> Unit,
+    onFind: () -> Unit,
 ) {
     // Every row of this list uses the same column sizes (channel numbers as wide as the longest).
     androidx.compose.runtime.CompositionLocalProvider(LocalGuideMetrics provides guideMetricsFor(channels)) {
-        GuideScreenContent(state = state, channels = channels, programs = programs, filterLabel = filterLabel, guideStart = guideStart, now = now, playingId = playingId, favorites = favorites, recordingKeys = recordingKeys, canCatchUp = canCatchUp, timeFormat = timeFormat, onTune = onTune, onProgram = onProgram, onMenu = onMenu, onGroups = onGroups, onShift = onShift, onNow = onNow, onClose = onClose)
+        GuideScreenContent(state = state, channels = channels, programs = programs, filterLabel = filterLabel, guideStart = guideStart, now = now, playingId = playingId, favorites = favorites, recordingKeys = recordingKeys, canCatchUp = canCatchUp, timeFormat = timeFormat, onTune = onTune, onProgram = onProgram, onMenu = onMenu, onGroups = onGroups, onShift = onShift, onNow = onNow, onClose = onClose, onFind = onFind)
     }
 }
 
@@ -190,6 +191,7 @@ private fun GuideScreenContent(
     onShift: (Long) -> Unit,
     onNow: () -> Unit,
     onClose: () -> Unit,
+    onFind: () -> Unit,
 ) {
     val m = guideMetrics()
     LaunchedEffect(state.row, channels.size) {
@@ -229,7 +231,7 @@ private fun GuideScreenContent(
                         Spacer(Modifier.height(8.dp))
                         Text(
                             selectedProgram.description.orEmpty(), fontSize = 14.sp, color = Palette.TextDim,
-                            maxLines = 5, overflow = TextOverflow.Ellipsis,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis,
                         )
                     }
                     selectedChannel != null -> {
@@ -239,6 +241,14 @@ private fun GuideScreenContent(
                     }
                     else -> Text("No channels in this group", fontSize = 18.sp, color = Palette.TextDim)
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Find a Show",
+                    fontSize = if (m.compact) 14.sp else 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Palette.Accent,
+                    modifier = Modifier.tap(onClick = onFind),
+                )
             }
             // Transparent: the live video shows through here. Tapping it goes back to full screen.
             Box(Modifier.width(m.previewWidth + m.previewPadding * 2).fillMaxHeight().tap(onClick = onClose))

@@ -26,8 +26,23 @@
     <!-- Cablebox: the apps that tune paid channels (package visibility, Android 11+). -->
     <queries>
         <package android:name="com.google.android.youtube.tvunplugged" />
+        <package android:name="com.google.android.youtube.tv" />
+        <package android:name="com.spectrum.stva.androidtv" />
         <package android:name="com.TWCableTV" />
         <package android:name="com.bamnetworks.mobile.android.gameday.atbat" />
+        <package android:name="com.netflix.ninja" />
+        <package android:name="com.disney.disneyplus" />
+        <package android:name="com.hulu.livingroomplus" />
+        <package android:name="com.wbd.stream" />
+        <package android:name="com.peacocktv.peacockandroid" />
+        <package android:name="com.cbs.ott" />
+        <package android:name="com.amazon.amazonvideo.livingroom" />
+        <package android:name="com.apple.atve.androidtv.appletv" />
+        <package android:name="com.tubitv" />
+        <package android:name="tv.pluto.android" />
+        <intent>
+            <action android:name="android.intent.action.SEARCH" />
+        </intent>
     </queries>
 
     <application

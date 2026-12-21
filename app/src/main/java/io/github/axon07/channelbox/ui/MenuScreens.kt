@@ -56,7 +56,7 @@ import java.util.Locale
  * Left-hand menu over the guide: a slim rail of shortcuts (Search, Movies, TV Shows, Recordings,
  * Multi-view, Settings) beside the channel groups (one section per playlist when there are several).
  * Index layout: 0 until rows.size = group rows, then +0 Multi-view, +1 Recordings, +2 Settings,
- * +3 Movies, +4 TV Shows, +5 Search.
+ * +3 Movies, +4 TV Shows, +5 Search, +6 Live TV, +7 Find a Show.
  */
 @Composable
 fun GroupsPanel(
@@ -96,6 +96,7 @@ fun GroupsPanel(
             verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 4.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            RailItem("Find a Show", AppIcons.Search, selected == n + 7) { onSelect(n + 7) }
             RailItem("Search", AppIcons.Search, selected == n + 5) { onSelect(n + 5) }
             RailItem("Live TV", AppIcons.List, highlighted = !inRail, selected = selected == n + 6) { onSelect(n + 6) }
             if (movieCount > 0) RailItem("Movies", AppIcons.Film, selected == n + 3) { onSelect(n + 3) }
