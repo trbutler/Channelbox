@@ -18,6 +18,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
 import io.github.axon07.channelbox.data.VodKind
 import io.github.axon07.channelbox.data.VodEntity
@@ -878,7 +880,8 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     fun onKeyDown(code: Int): Boolean {
         if (mode == Mode.PLAYER || mode == Mode.CHANNEL_LIST || mode == Mode.GUIDE) {
             digitOf(code)?.let { d ->
-                if (mode == Mode.CHANNEL_LIST) mode = Mode.PLAYER
+                if (mode == Mode.CHANNEL_LIST && ExternalChannel.isExternal(vm.current.value?.streamUrl)) openGuide()
+                else if (mode == Mode.CHANNEL_LIST) mode = Mode.PLAYER
                 digits = (digits + d).takeLast(4)
                 return true
             }
@@ -948,7 +951,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT -> { vm.cycleFilter(-1); listIndex = 0 }
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> { vm.cycleFilter(1); listIndex = 0 }
                     AndroidKeyEvent.KEYCODE_GUIDE, AndroidKeyEvent.KEYCODE_MENU -> openGuide()
-                    AndroidKeyEvent.KEYCODE_LAST_CHANNEL -> { vm.previousChannel(); mode = Mode.PLAYER }
+                    AndroidKeyEvent.KEYCODE_LAST_CHANNEL -> { vm.previousChannel(); if (ExternalChannel.isExternal(vm.current.value?.streamUrl)) openGuide() else mode = Mode.PLAYER }
                     else -> return false
                 }
             }
@@ -1123,12 +1126,19 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
 
     // Cablebox: coming back with an external channel on (or its tune failing) opens the
     // guide – our player is empty, so full-screen TV would be a black screen.
+    LaunchedEffect(mode, current) {
+        if (mode == Mode.PLAYER && ExternalChannel.isExternal(current?.streamUrl)) openGuide()
+    }
     LaunchedEffect(guideToken) {
-        if (guideToken > 0) openGuide()
+        if (guideToken > 0 && mode == Mode.PLAYER) openGuide()
     }
     // The box's apps, listed fresh every time the apps screen opens.
     LaunchedEffect(mode) {
-        if (mode == Mode.APPS) appsEntries = InstalledApps.list(appContext)
+        if (mode == Mode.APPS) {
+            appsEntries = null
+            appsIndex = 0
+            appsEntries = withContext(Dispatchers.IO) { InstalledApps.list(appContext) }
+        } else appsEntries = null
     }
     LaunchedEffect(bannerToken) {
         if (bannerToken > 0) {
@@ -1279,7 +1289,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
             Mode.PROGRAM_MENU -> mode = Mode.GUIDE
             Mode.RECORDINGS -> openGroups(tile = 1)
             Mode.RECORDING_MENU -> mode = Mode.RECORDINGS
-            Mode.APPS -> openGroups(tile = 7)
+            Mode.APPS -> openGuide()
             // First Back hides the controls, the next one leaves.
             Mode.PLAYBACK -> when {
                 pbFocus != null -> pbFocus = null
@@ -1710,7 +1720,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                             settingsFromSetup = true
                             mode = Mode.SETTINGS
                         },
-                        onDone = { mode = if (firstRun) Mode.PLAYER else Mode.SETTINGS },
+                        onDone = { if (firstRun) watchCurrent() else mode = Mode.SETTINGS },
                     )
                 }
             }

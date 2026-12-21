@@ -5,7 +5,7 @@ import org.junit.Test
 
 class InstalledAppsTest {
 
-    private fun entry(label: String, pkg: String) = TvAppEntry(label, pkg, null)
+    private fun entry(label: String, pkg: String) = TvAppEntry(label, pkg)
 
     @Test
     fun hidesOurselves() {

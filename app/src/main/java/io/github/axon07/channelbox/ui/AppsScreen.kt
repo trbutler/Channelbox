@@ -21,7 +21,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,12 +103,16 @@ fun AppsScreen(
 /** The app's own icon, or its first letter when it has none. */
 @Composable
 private fun AppEntryIcon(entry: TvAppEntry) {
-    val bitmap = remember(entry.packageName) {
-        runCatching { entry.icon?.toBitmap(width = 96, height = 96)?.asImageBitmap() }.getOrNull()
+    val context = LocalContext.current
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, entry.packageName) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { context.packageManager.getApplicationIcon(entry.packageName).toBitmap(width = 96, height = 96).asImageBitmap() }.getOrNull()
+        }
     }
+    val image = bitmap
     Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-        if (bitmap != null) {
-            Image(bitmap, contentDescription = null, modifier = Modifier.size(34.dp))
+        if (image != null) {
+            Image(image, contentDescription = null, modifier = Modifier.size(34.dp))
         } else {
             Box(
                 Modifier
