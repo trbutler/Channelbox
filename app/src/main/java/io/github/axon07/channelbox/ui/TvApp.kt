@@ -357,6 +357,23 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
         }
     }
 
+    /**
+     * Back to full-screen TV: the player for streams, the provider's app again for external
+     * channels (our player is empty – PLAYER mode would be a black screen with dead controls).
+     */
+    fun watchCurrent() {
+        val cur = current
+        if (cur != null && ExternalChannel.isExternal(cur.streamUrl)) vm.tune(cur)
+        else mode = Mode.PLAYER
+    }
+
+    fun tuneAndWatch(channel: ChannelEntity) {
+        vm.tune(channel)
+        // Cablebox: tuning an external channel leaves for another app – the guide stays up
+        // (with the placeholder preview) instead of our empty player.
+        if (ExternalChannel.isExternal(channel.streamUrl)) openGuide() else mode = Mode.PLAYER
+    }
+
     fun openMultiView() {
         multi.start(vm, current)
         // Start with the current channel and straight away pick a second one: 2 side by side.
@@ -444,16 +461,6 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
         rowCount + 1, rowCount + 2, // Recordings, Settings (Multi-view: hold OK or the green button while watching)
         tileApps, tileSystem, // Apps, System settings (cablebox: the stock launcher may be disabled)
     )
-
-    /**
-     * Back to full-screen TV: the player for streams, the provider's app again for external
-     * channels (our player is empty – PLAYER mode would be a black screen with dead controls).
-     */
-    fun watchCurrent() {
-        val cur = current
-        if (cur != null && ExternalChannel.isExternal(cur.streamUrl)) vm.tune(cur)
-        else mode = Mode.PLAYER
-    }
 
     /** The box's installed apps (cablebox: with the stock launcher disabled, this is the apps list). */
     fun openApps() {
@@ -582,13 +589,6 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
         menuChannel = channel
         menuProgram = program
         mode = Mode.PROGRAM_MENU
-    }
-
-    fun tuneAndWatch(channel: ChannelEntity) {
-        vm.tune(channel)
-        // Cablebox: tuning an external channel leaves for another app – the guide stays up
-        // (with the placeholder preview) instead of our empty player.
-        if (ExternalChannel.isExternal(channel.streamUrl)) openGuide() else mode = Mode.PLAYER
     }
 
     fun openOptions() {
