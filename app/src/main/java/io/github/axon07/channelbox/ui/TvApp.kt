@@ -18,6 +18,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
 import io.github.axon07.channelbox.data.VodKind
 import io.github.axon07.channelbox.data.VodEntity
@@ -50,7 +52,10 @@ import io.github.axon07.channelbox.data.BackAction
 import io.github.axon07.channelbox.data.RemoteAction
 import io.github.axon07.channelbox.data.RemoteButton
 import io.github.axon07.channelbox.data.ChannelEntity
+import io.github.axon07.channelbox.data.ExternalChannel
 import io.github.axon07.channelbox.data.ProgramEntity
+import io.github.axon07.channelbox.system.InstalledApps
+import io.github.axon07.channelbox.system.TvAppEntry
 import io.github.axon07.channelbox.data.RecStatus
 import io.github.axon07.channelbox.data.RecordingEntity
 import io.github.axon07.channelbox.data.RefreshState
@@ -74,10 +79,12 @@ enum class Mode {
     FIND,
     /** Organise many channels / groups at once (normal focus). */
     ORGANISE,
+    /** The box's installed apps (cablebox: the stock launcher may be disabled). */
+    APPS,
 }
 
 /** Screens where we read the remote ourselves (the others use normal focus). */
-private val OWN_KEY_MODES = setOf(Mode.PLAYER, Mode.CHANNEL_LIST, Mode.GUIDE, Mode.GROUPS, Mode.RECORDINGS, Mode.PLAYBACK, Mode.MULTIVIEW)
+private val OWN_KEY_MODES = setOf(Mode.PLAYER, Mode.CHANNEL_LIST, Mode.GUIDE, Mode.GROUPS, Mode.RECORDINGS, Mode.PLAYBACK, Mode.MULTIVIEW, Mode.APPS)
 
 /** Screens that show the guide with the small live preview. */
 private val GUIDE_MODES = setOf(Mode.GUIDE, Mode.GROUPS, Mode.PROGRAM_MENU)
@@ -171,6 +178,8 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     val now by vm.now.collectAsStateWithLifecycle()
     val guideStart by vm.guideStart.collectAsStateWithLifecycle()
     val guidePrograms by vm.guidePrograms.collectAsStateWithLifecycle()
+    /** Cablebox: open the guide instead of the empty player (external channel on, or its tune failed). */
+    val guideToken by vm.guideToken.collectAsStateWithLifecycle()
     val refreshState by vm.refreshState.collectAsStateWithLifecycle()
     val playerStatus by vm.player.status.collectAsStateWithLifecycle()
     val bannerToken by vm.bannerToken.collectAsStateWithLifecycle()
@@ -233,6 +242,9 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     /** Group row to return to when coming back from the shortcut rail. */
     var groupsLastRow by remember { mutableIntStateOf(0) }
     var recIndex by remember { mutableIntStateOf(0) }
+    /** The box's apps, loaded when the apps list opens (null = still loading). */
+    var appsEntries by remember { mutableStateOf<List<TvAppEntry>?>(null) }
+    var appsIndex by remember { mutableIntStateOf(0) }
     var exitReturn by remember { mutableStateOf(Mode.GROUPS) }
     var updateReturn by remember { mutableStateOf(Mode.PLAYER) }
     var optionsReturn by remember { mutableStateOf(Mode.PLAYER) }
@@ -266,6 +278,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     val listState = rememberLazyListState()
     val groupsListState = rememberLazyListState()
     val recListState = rememberLazyListState()
+    val appsListState = rememberLazyListState()
     val guide = remember { GuideState() }
     val ok = remember { OkKeyTracker() }
     val rootFocus = remember { FocusRequester() }
@@ -348,6 +361,23 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
         }
     }
 
+    /**
+     * Back to full-screen TV: the player for streams, the provider's app again for external
+     * channels (our player is empty – PLAYER mode would be a black screen with dead controls).
+     */
+    fun watchCurrent() {
+        val cur = current
+        if (cur != null && ExternalChannel.isExternal(cur.streamUrl)) vm.tune(cur)
+        else mode = Mode.PLAYER
+    }
+
+    fun tuneAndWatch(channel: ChannelEntity) {
+        vm.tune(channel)
+        // Cablebox: tuning an external channel leaves for another app – the guide stays up
+        // (with the placeholder preview) instead of our empty player.
+        if (ExternalChannel.isExternal(channel.streamUrl)) openGuide() else mode = Mode.PLAYER
+    }
+
     fun openMultiView() {
         multi.start(vm, current)
         // Start with the current channel and straight away pick a second one: 2 side by side.
@@ -361,8 +391,10 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     fun closeMultiView(watch: ChannelEntity? = null) {
         multi.release()
         multiPicking = false
-        if (watch != null) vm.tune(watch) else vm.resumeLive()
-        mode = Mode.PLAYER
+        if (watch != null) tuneAndWatch(watch) else {
+            vm.resumeLive()
+            watchCurrent()
+        }
     }
 
     /** Pick a channel for [tile] (== count adds a tile). */
@@ -413,13 +445,16 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     }
 
     // Groups menu layout: rows 0 until F (playlist headings and groups), then Multi-view F,
-    // Recordings F+1, Settings F+2, Movies F+3, TV Shows F+4 (shown above the shortcuts).
+    // Recordings F+1, Settings F+2, Movies F+3, TV Shows F+4, Apps F+7, System F+8
+    // (shown above the shortcuts).
     val rowCount = menuRows.size
     val tileMovies = rowCount + 3
     val tileShows = rowCount + 4
     val tileSearch = rowCount + 5
     val tileLive = rowCount + 6
-    val tileFind = rowCount + 7
+    val tileApps = rowCount + 7
+    val tileSystem = rowCount + 8
+    val tileFind = rowCount + 9
     val guideSearch = remember { GuideSearchState() }
     val findShow = remember { FindShowState() }
     var findReturn by remember { mutableStateOf(Mode.GUIDE) }
@@ -435,7 +470,21 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     val railTiles = listOfNotNull(
         tileFind, tileSearch, tileLive, tileMovies.takeIf { movieCount > 0 }, tileShows.takeIf { showCount > 0 },
         rowCount + 1, rowCount + 2, // Recordings, Settings (Multi-view: hold OK or the green button while watching)
+        tileApps, tileSystem, // Apps, System settings (cablebox: the stock launcher may be disabled)
     )
+
+    /** The box's installed apps (cablebox: with the stock launcher disabled, this is the apps list). */
+    fun openApps() {
+        appsIndex = 0
+        mode = Mode.APPS
+    }
+
+    /** Android's system settings (cablebox: with the stock launcher disabled, this is the way in). */
+    fun openSystemSettings() {
+        if (!io.github.axon07.channelbox.system.SetTopBox.openSystemSettings(appContext)) {
+            vm.showToast("Couldn't open system settings on this box")
+        }
+    }
 
     fun openVod(kind: String) {
         vodBrowser.open(kind)
@@ -469,6 +518,8 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                 recIndex = 0
                 mode = Mode.RECORDINGS
             }
+            i == tileApps -> openApps()
+            i == tileSystem -> openSystemSettings()
             else -> openSettings()
         }
     }
@@ -550,11 +601,6 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
         menuChannel = channel
         menuProgram = program
         mode = Mode.PROGRAM_MENU
-    }
-
-    fun tuneAndWatch(channel: ChannelEntity) {
-        vm.tune(channel)
-        mode = Mode.PLAYER
     }
 
     fun openOptions() {
@@ -774,10 +820,16 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                 remoteAction(RemoteButton.OK) -> Unit
                 allChannels.isEmpty() -> mode = Mode.SETTINGS
                 // OK shows the control bar with Pause highlighted: OK again pauses.
+                // Cablebox: on an external channel OK goes back to the provider – the bar
+                // would sit over our empty player.
                 current != null -> {
-                    bannerVisible = false
-                    liveFocus = LiveSlot.PAUSE
-                    touchBarToken++
+                    val cur = current
+                    if (cur != null && ExternalChannel.isExternal(cur.streamUrl)) vm.tune(cur)
+                    else {
+                        bannerVisible = false
+                        liveFocus = LiveSlot.PAUSE
+                        touchBarToken++
+                    }
                 }
                 else -> openList()
             }
@@ -792,6 +844,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
             }
             Mode.GROUPS -> selectGroupItem(groupsIndex)
             Mode.RECORDINGS -> recordings.getOrNull(recIndex)?.let { openRecording(it) }
+            Mode.APPS -> appsEntries?.getOrNull(appsIndex)?.let { vm.launchAppPackage(it.packageName) }
             Mode.PLAYBACK -> pbFocus?.let { pressPlaybackSlot(it) } ?: togglePause()
             Mode.MULTIVIEW -> if (multiPicking) {
                 visible.getOrNull(multiPickIndex)?.let { ch -> vm.withChannelAccess(ch) { multi.assign(vm, multi.pickTarget, ch) } }
@@ -838,7 +891,8 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     fun onKeyDown(code: Int): Boolean {
         if (mode == Mode.PLAYER || mode == Mode.CHANNEL_LIST || mode == Mode.GUIDE) {
             digitOf(code)?.let { d ->
-                if (mode == Mode.CHANNEL_LIST) mode = Mode.PLAYER
+                if (mode == Mode.CHANNEL_LIST && ExternalChannel.isExternal(vm.current.value?.streamUrl)) openGuide()
+                else if (mode == Mode.CHANNEL_LIST) mode = Mode.PLAYER
                 digits = (digits + d).takeLast(4)
                 return true
             }
@@ -908,7 +962,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT -> { vm.cycleFilter(-1); listIndex = 0 }
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> { vm.cycleFilter(1); listIndex = 0 }
                     AndroidKeyEvent.KEYCODE_GUIDE, AndroidKeyEvent.KEYCODE_MENU -> openGuide()
-                    AndroidKeyEvent.KEYCODE_LAST_CHANNEL -> { vm.previousChannel(); mode = Mode.PLAYER }
+                    AndroidKeyEvent.KEYCODE_LAST_CHANNEL -> { vm.previousChannel(); if (ExternalChannel.isExternal(vm.current.value?.streamUrl)) openGuide() else mode = Mode.PLAYER }
                     else -> return false
                 }
             }
@@ -922,7 +976,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                     AndroidKeyEvent.KEYCODE_CHANNEL_DOWN, AndroidKeyEvent.KEYCODE_PAGE_DOWN -> guide.moveVertical(7, visible.size, wrap = keyRepeat == 0)
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT -> guide.moveHorizontal(-1, channel, guidePrograms, vm)
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> guide.moveHorizontal(1, channel, guidePrograms, vm)
-                    AndroidKeyEvent.KEYCODE_GUIDE -> mode = Mode.PLAYER
+                    AndroidKeyEvent.KEYCODE_GUIDE -> watchCurrent()
                     AndroidKeyEvent.KEYCODE_MENU -> openGroups()
                     AndroidKeyEvent.KEYCODE_SEARCH -> openFind()
                     in RECORD_KEYS -> {
@@ -988,7 +1042,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                     else -> Unit
                 }
                 AndroidKeyEvent.KEYCODE_MENU -> mode = Mode.GUIDE
-                AndroidKeyEvent.KEYCODE_GUIDE -> mode = Mode.PLAYER
+                AndroidKeyEvent.KEYCODE_GUIDE -> watchCurrent()
                 AndroidKeyEvent.KEYCODE_SEARCH -> openFind()
                 else -> return false
             }
@@ -1002,6 +1056,16 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                         mode = Mode.RECORDING_MENU
                     }
                     AndroidKeyEvent.KEYCODE_GUIDE -> openGuide()
+                    else -> return false
+                }
+            }
+            Mode.APPS -> {
+                val size = appsEntries?.size ?: 0
+                when (code) {
+                    AndroidKeyEvent.KEYCODE_DPAD_UP -> if (size > 0) appsIndex = (appsIndex - 1).mod(size)
+                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> if (size > 0) appsIndex = (appsIndex + 1).mod(size)
+                    AndroidKeyEvent.KEYCODE_GUIDE -> openGuide()
+                    AndroidKeyEvent.KEYCODE_MENU -> openGroups(tile = 7)
                     else -> return false
                 }
             }
@@ -1073,6 +1137,22 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
 
     // ---- Timers --------------------------------------------------------------------------------
 
+    // Cablebox: coming back with an external channel on (or its tune failing) opens the
+    // guide – our player is empty, so full-screen TV would be a black screen.
+    LaunchedEffect(mode, current) {
+        if (mode == Mode.PLAYER && ExternalChannel.isExternal(current?.streamUrl)) openGuide()
+    }
+    LaunchedEffect(guideToken) {
+        if (guideToken > 0 && mode == Mode.PLAYER) openGuide()
+    }
+    // The box's apps, listed fresh every time the apps screen opens.
+    LaunchedEffect(mode) {
+        if (mode == Mode.APPS) {
+            appsEntries = null
+            appsIndex = 0
+            appsEntries = withContext(Dispatchers.IO) { InstalledApps.list(appContext) }
+        } else appsEntries = null
+    }
     LaunchedEffect(bannerToken) {
         if (bannerToken > 0) {
             bannerVisible = true
@@ -1131,6 +1211,8 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
         val seconds = settings.idleCloseSeconds
         if (!idleModes || seconds <= 0 || current == null) return@LaunchedEffect
         kotlinx.coroutines.delay(seconds * 1000L)
+        // Cablebox: an external channel has no picture here – the guide stays up.
+        if (ExternalChannel.isExternal(vm.current.value?.streamUrl)) return@LaunchedEffect
         mode = Mode.PLAYER
     }
     // "Update available" prompt: shown over whatever screen is open (but not during first setup).
@@ -1183,7 +1265,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                 touchBarToken++
                 if (current != null) vm.showBanner()
             }
-            Mode.CHANNEL_LIST -> mode = Mode.PLAYER
+            Mode.CHANNEL_LIST -> watchCurrent()
             Mode.GROUPS -> mode = Mode.GUIDE
             Mode.PROGRAM_MENU -> mode = Mode.GUIDE
             Mode.RECORDING_MENU -> mode = Mode.RECORDINGS
@@ -1211,7 +1293,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                 remoteAction(RemoteButton.BACK) -> Unit
                 else -> openGuide()
             }
-            Mode.CHANNEL_LIST -> mode = Mode.PLAYER
+            Mode.CHANNEL_LIST -> watchCurrent()
             Mode.GUIDE -> openGroups()
             Mode.GROUPS -> groupsBack()
             Mode.EXIT_CONFIRM -> mode = exitReturn
@@ -1220,6 +1302,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
             Mode.PROGRAM_MENU -> mode = Mode.GUIDE
             Mode.RECORDINGS -> openGroups(tile = 1)
             Mode.RECORDING_MENU -> mode = Mode.RECORDINGS
+            Mode.APPS -> openGuide()
             // First Back hides the controls, the next one leaves.
             Mode.PLAYBACK -> when {
                 pbFocus != null -> pbFocus = null
@@ -1252,6 +1335,20 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
         }
     }
 
+    // Cablebox: with an external channel on, the guide's preview corner shows the channel's
+    // logo and what's on now (our player is empty, so there is no live picture behind the hole).
+    val externalPreview: (@Composable () -> Unit)? =
+        current?.takeIf { ExternalChannel.isExternal(it.streamUrl) }?.let { ch ->
+            {
+                ExternalPreview(
+                    channel = ch,
+                    program = guide.programAt(ch, guidePrograms, now),
+                    providerLabel = settings.provider.label,
+                    timeFormat = timeFormat,
+                )
+            }
+        }
+
     // ---- Layout --------------------------------------------------------------------------------
 
     Box(
@@ -1273,7 +1370,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                         (mode == Mode.GUIDE || mode == Mode.GROUPS) && current != null
                     ) {
                         backLongFired = true
-                        mode = Mode.PLAYER
+                        watchCurrent()
                     }
                     // Holding Back while watching: whatever Settings → Remote control gives it.
                     if (native.action == AndroidKeyEvent.ACTION_DOWN && !backLongFired &&
@@ -1389,7 +1486,8 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                             vm.setGuideStart(t)
                             guide.focusTime = t
                         },
-                        onClose = { mode = Mode.PLAYER },
+                        onClose = { watchCurrent() },
+                        previewContent = externalPreview,
                         onFind = { openFind() },
                     )
                 }
@@ -1505,6 +1603,14 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                 } else if (mode == Mode.RECORDING_MENU) {
                     mode = Mode.RECORDINGS // the recording was deleted meanwhile
                 }
+            }
+            Mode.APPS -> {
+                AppsScreen(
+                    entries = appsEntries,
+                    selected = appsIndex.coerceAtMost(((appsEntries?.size ?: 1) - 1).coerceAtLeast(0)),
+                    listState = appsListState,
+                    onOpen = { vm.launchAppPackage(it.packageName) },
+                )
             }
             Mode.PLAYBACK -> {
                 (playerStatus as? PlayerStatus.Error)?.let { StatusMessage(it, null, it.message) }
@@ -1644,7 +1750,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                             settingsFromSetup = true
                             mode = Mode.SETTINGS
                         },
-                        onDone = { mode = if (firstRun) Mode.PLAYER else Mode.SETTINGS },
+                        onDone = { if (firstRun) watchCurrent() else mode = Mode.SETTINGS },
                     )
                 }
             }
