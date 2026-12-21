@@ -1325,11 +1325,16 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     // logo and what's on now (our player is empty, so there is no live picture behind the hole).
     val externalPreview: (@Composable () -> Unit)? =
         current?.takeIf { ExternalChannel.isExternal(it.streamUrl) }?.let { ch ->
+            val ec = ExternalChannel.parse(ch.streamUrl)
+            // The provider carrying the channel: the active one when it has a method for it,
+            // else the one it was tuned with (switching provider leaves the current channel on).
+            val carrying = (ec?.methods?.keys?.firstOrNull { it == settings.provider }
+                ?: ec?.methods?.keys?.firstOrNull())
             {
                 ExternalPreview(
                     channel = ch,
                     program = guide.programAt(ch, guidePrograms, now),
-                    providerLabel = settings.provider.label,
+                    providerLabel = carrying?.label ?: settings.provider.label,
                     timeFormat = timeFormat,
                 )
             }
