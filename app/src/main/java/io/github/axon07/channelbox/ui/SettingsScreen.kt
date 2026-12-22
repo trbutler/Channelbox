@@ -770,6 +770,14 @@ private fun PlaybackSettings(settings: AppSettings, vm: TvViewModel, openPage: (
         value = settings.provider.label,
         onClick = { vm.setProvider(settings.provider.next()) },
     )
+    if (settings.provider == io.github.axon07.channelbox.data.Provider.SPECTRUM) {
+        SettingCard(
+            title = "Spectrum mode",
+            description = "Inline player plays Spectrum inside Cablebox (pause via cloud DVR recordings); Spectrum app hands channels to the Spectrum TV app as before",
+            value = settings.spectrumMode.label,
+            onClick = { vm.setSpectrumMode(settings.spectrumMode.next()) },
+        )
+    }
     SettingCard(
         title = "Remote control in other apps",
         description = "Channel up/down, LAST, GUIDE and numbers keep working in YouTube TV and Spectrum. Turn on Cablebox in Android's Accessibility settings",

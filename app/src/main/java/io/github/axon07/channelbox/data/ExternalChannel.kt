@@ -9,6 +9,19 @@ package io.github.axon07.channelbox.data
  * One number carries a tuning method per [Provider]. The active provider picks the method, and
  * numbers it has none for are hidden from the guide and skipped when surfing.
  */
+/** CB-18: how Spectrum channels play when Spectrum is the active provider. */
+enum class SpectrumMode(val key: String, val label: String) {
+    NATIVE("native", "Spectrum app"),
+    INLINE("inline", "Inline player");
+
+    fun next(): SpectrumMode = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        val DEFAULT = NATIVE
+        fun fromKey(key: String?): SpectrumMode = entries.firstOrNull { it.key == key } ?: DEFAULT
+    }
+}
+
 enum class Provider(val key: String, val label: String) {
     YOUTUBE_TV("yttv", "YouTube TV"),
     SPECTRUM("spectrum", "Spectrum");
@@ -43,7 +56,12 @@ object KnownApps {
     val names = mapOf("mlb" to "the MLB app")
 }
 
-data class ExternalChannel(val number: Int, val methods: Map<Provider, TuneMethod>) {
+data class ExternalChannel(
+    val number: Int,
+    val methods: Map<Provider, TuneMethod>,
+    /** CB-18: Gracenote tmsGuideId for the inline web player (specweb= in the lineup), when known. */
+    val webTmsId: Long? = null
+) {
 
     fun methodFor(provider: Provider): TuneMethod? = methods[provider]
 
@@ -59,6 +77,9 @@ data class ExternalChannel(val number: Int, val methods: Map<Provider, TuneMetho
         fun parse(url: String?): ExternalChannel? {
             if (url == null || !url.startsWith(PREFIX)) return null
             val number = url.substring(PREFIX.length).substringBefore('?').toIntOrNull() ?: return null
+            val webTmsId = url.substringAfter('?', "").split('&')
+                .firstOrNull { it.substringBefore('=') == "specweb" }
+                ?.substringAfter('=', "")?.toLongOrNull()?.takeIf { it > 0 }
             val methods = url.substringAfter('?', "").split('&').mapNotNull { pair ->
                 val provider = Provider.entries.firstOrNull { it.key == pair.substringBefore('=') } ?: return@mapNotNull null
                 val value = pair.substringAfter('=', "")
@@ -69,7 +90,7 @@ data class ExternalChannel(val number: Int, val methods: Map<Provider, TuneMetho
                 }
                 method?.let { provider to it }
             }.toMap()
-            return ExternalChannel(number, methods)
+            return ExternalChannel(number, methods, webTmsId)
         }
 
         /** Streams play with any provider; external channels only when [provider] has a method for them. */

@@ -1891,6 +1891,40 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         if (_current.value?.id != channel.id) makeCurrent(channel)
         player.stop()
         showBanner()
+        // CB-18: Spectrum inline route — play inside the GeckoView player when the mode
+        // is Inline and this channel carries a web (tmsGuideId) tuning id. Falls through
+        // to the native app route when the inline player isn't installed.
+        val parsed = ExternalChannel.parse(channel.streamUrl)
+        if (provider == Provider.SPECTRUM && method is TuneMethod.SpectrumChannel &&
+            settings.value?.spectrumMode == io.github.axon07.channelbox.data.SpectrumMode.INLINE &&
+            parsed?.webTmsId != null
+        ) {
+            val web = visibleChannels.value.mapNotNull { ch ->
+                val p = ExternalChannel.parse(ch.streamUrl) ?: return@mapNotNull null
+                val tms = p.webTmsId ?: return@mapNotNull null
+                Triple(p.number, tms, ch.name)
+            }
+            val idx = web.indexOfFirst { it.second == parsed.webTmsId }.coerceAtLeast(0)
+            val intent = android.content.Intent("io.github.trbutler.cablebox.INLINE_TUNE").apply {
+                component = android.content.ComponentName(
+                    "io.github.trbutler.cablebox.inline",
+                    "io.github.trbutler.cablebox.inline.InlinePlayerActivity"
+                )
+                putExtra("tmsid", parsed.webTmsId)
+                putExtra("numbers", web.map { it.first }.toIntArray())
+                putExtra("tmsids", web.map { it.second }.toLongArray())
+                putExtra("names", web.map { it.third }.toTypedArray())
+                putExtra("index", idx)
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                getApplication<android.app.Application>().startActivity(intent)
+                showToast("Spectrum (inline): channel ${method.channel}")
+                return
+            } catch (e: Exception) {
+                showToast("Inline player not installed - using the Spectrum app")
+            }
+        }
         when (val result = externalTuner.launch(method)) {
             ExternalTuner.Result.Launched ->
                 // CB-13: Spectrum opens on its own last channel; the key injector types the
@@ -2222,6 +2256,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     fun setInvertChannelKeys(on: Boolean) = viewModelScope.launch { c.settings.setInvertChannelKeys(on) }
     fun setCaptionsByDefault(on: Boolean) = viewModelScope.launch { c.settings.setCaptionsByDefault(on) }
     fun setProvider(provider: Provider) = viewModelScope.launch { c.settings.setProvider(provider) }
+
+    fun setSpectrumMode(mode: io.github.axon07.channelbox.data.SpectrumMode) =
+        viewModelScope.launch { c.settings.setSpectrumMode(mode) }
     fun remoteHandlerOn(): Boolean = RemoteAccessibilityService.isEnabled(getApplication())
     fun openRemoteHandlerSettings() = RemoteAccessibilityService.openSettings(getApplication())
 
