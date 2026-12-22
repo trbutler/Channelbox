@@ -14,6 +14,8 @@ work = "2.10.0"
 okhttp = "4.12.0"
 coil = "2.7.0"
 zxing = "3.5.3"
+libadb = "3.1.1"
+bouncycastle = "1.75"
 serializationJson = "1.7.3"
 gson = "2.11.0"
 xz = "1.10"
@@ -55,6 +57,9 @@ wireguard-tunnel = { module = "com.wireguard.android:tunnel", version.ref = "wir
 smbj = { module = "com.hierynomus:smbj", version.ref = "smbj" }
 coil-compose = { module = "io.coil-kt:coil-compose", version.ref = "coil" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+libadb-android = { module = "com.github.MuntashirAkon:libadb-android", version.ref = "libadb" }
+bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+bcpkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serializationJson" }
 junit = { module = "junit:junit", version.ref = "junit" }
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }

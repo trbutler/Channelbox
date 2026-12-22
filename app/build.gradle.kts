@@ -135,7 +135,12 @@ dependencies {
     implementation(libs.wireguard.tunnel)
     implementation(libs.smbj)
     implementation(libs.coil.compose)
-    implementation(libs.zxing.core) // QR code for "add a playlist from your phone"
+    implementation(libs.zxing.core)
+    implementation(libs.libadb.android) {
+        // libadb pulls bcprov-jdk15to18; the project already carries bcprov-jdk18on (CB-13).
+        exclude(group = "org.bouncycastle", module = "bcprov-jdk15to18")
+    }
+    implementation(libs.bcpkix) // CB-13: ADB-loopback key injector // QR code for "add a playlist from your phone"
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.gson) // streaming JSON for Stalker portals (huge guides without filling memory)
     implementation(libs.xz) // .xz compressed TV guides

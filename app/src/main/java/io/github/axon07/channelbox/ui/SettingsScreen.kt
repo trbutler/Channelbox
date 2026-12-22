@@ -777,6 +777,12 @@ private fun PlaybackSettings(settings: AppSettings, vm: TvViewModel, openPage: (
         onClick = { vm.openRemoteHandlerSettings() },
     )
     SettingCard(
+        title = "Spectrum channel tuning",
+        description = "Cablebox types channel numbers into Spectrum through the boxs own ADB connection, because Android wont let one app send keys to another. The first setup shows an Allow USB debugging prompt on the TV - accept it with Always allow",
+        value = if (vm.injectorConnected()) "On" else "Needs setup",
+        onClick = { vm.setupKeyInjector() },
+    )
+    SettingCard(
         title = "Captions on by default",
         description = "Turn on subtitles or closed captions when a channel or video starts. CC switches them any time",
         toggle = settings.captionsByDefault,

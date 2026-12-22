@@ -8,6 +8,7 @@ import io.github.axon07.channelbox.data.AppSettings
 import io.github.axon07.channelbox.data.BackAction
 import io.github.axon07.channelbox.data.REFRESH_CHOICES
 import io.github.axon07.channelbox.data.QUICK_RELOAD_MINUTES
+import io.github.axon07.channelbox.system.KeyInjector
 import io.github.axon07.channelbox.system.RefreshWorker
 import io.github.axon07.channelbox.data.ChannelEntity
 import io.github.axon07.channelbox.data.ProgramEntity
@@ -1892,8 +1893,20 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         showBanner()
         when (val result = externalTuner.launch(method)) {
             ExternalTuner.Result.Launched ->
-                // Until the remote handler passes digits through, Spectrum opens on its own last channel.
-                if (method is TuneMethod.SpectrumChannel) showToast("Spectrum: channel ${method.channel}")
+                // CB-13: Spectrum opens on its own last channel; the key injector types the
+                // number for it (digits only tune in fullscreen live, sent back to back).
+                if (method is TuneMethod.SpectrumChannel) {
+                    viewModelScope.launch {
+                        // Digits only tune once Spectrum is in fullscreen live; give it time
+                        // to get past its splash/home (the web remote learned the same lesson).
+                        kotlinx.coroutines.delay(3000)
+                        if (KeyInjector.get(getApplication()).tune(method.channel)) {
+                            showToast("Spectrum: channel ${method.channel}")
+                        } else {
+                            showToast("Spectrum opened on its last channel - tuning needs setup (Settings)")
+                        }
+                    }
+                }
             is ExternalTuner.Result.NotInstalled -> {
                 showToast("${channel.name} needs ${ExternalChannel.appName(method)}, which isn't installed")
                 _guideToken.value++
@@ -1902,6 +1915,20 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 showToast("Couldn't open ${channel.name}: ${result.message}")
                 _guideToken.value++
             }
+        }
+    }
+
+    // ---- CB-13: ADB-loopback key injector (Spectrum tuning) --------------------------------
+
+    fun injectorConnected(): Boolean = KeyInjector.get(getApplication()).isConnected()
+
+    /** Connects the injector; the first time, adbd shows an Allow dialog on the TV to accept. */
+    fun setupKeyInjector() = viewModelScope.launch {
+        val injector = KeyInjector.get(getApplication())
+        if (injector.connect()) {
+            showToast("Spectrum tuning is set up")
+        } else {
+            showToast("Accept the Allow USB debugging prompt on the TV, then tap this again")
         }
     }
 
