@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.KeyEvent
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbStream
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.bouncycastle.asn1.x500.X500Name
@@ -55,9 +56,11 @@ class KeyInjector private constructor(context: Context) {
         if (manager.isConnected) return@withContext true
         try {
             manager.connect(HOST, PORT)
+            Log.d(TAG, "connect returned, isConnected=" + manager.isConnected)
             lastError = if (manager.isConnected) null else "ADB connection refused"
             manager.isConnected
         } catch (e: Exception) {
+            Log.w(TAG, "connect failed", e)
             lastError = e.message ?: e.javaClass.simpleName
             false
         }
@@ -101,6 +104,14 @@ class KeyInjector private constructor(context: Context) {
 
     /** The ADB connection, with Cablebox's own key pair persisted in private storage. */
     private class CableboxAdbManager(private val context: Context) : AbsAdbConnectionManager() {
+        init {
+            // throwOnUnauthorised stays false: on first contact adbd rejects the
+            // signature, we answer with our public key, and adbd shows its Allow
+            // dialog on the TV. The connect call waits for Tim to accept it, so
+            // give it a bounded two minutes rather than forever.
+            setTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+        }
+
         private val keyFile = File(context.filesDir, "adb_key.pkcs8")
         private val certFile = File(context.filesDir, "adb_cert.der")
         private var keyPair: Pair<PrivateKey, Certificate>? = null
@@ -146,6 +157,7 @@ class KeyInjector private constructor(context: Context) {
     }
 
     companion object {
+        private const val TAG = "KeyInjector"
         const val HOST = "127.0.0.1"
         const val PORT = 5555
 
