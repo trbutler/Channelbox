@@ -2032,9 +2032,6 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      * external channel on (our player is empty, so there is no picture), or an external
      * tune failed (staying on the player would show the same empty screen).
      */
-    private val _guideToken = MutableStateFlow(0)
-    val guideToken: StateFlow<Int> = _guideToken.asStateFlow()
-
     fun onForeground() {
         // Cablebox: another app is tuning the current channel, so there's nothing of ours to resume.
         // The player is empty, so the guide opens instead of the black full-screen PlayerView.
