@@ -1888,6 +1888,16 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             _guideToken.value++
             return
         }
+        // CB-18 beta: in Inline mode the Spectrum app is never launched. A Spectrum
+        // channel without a web tuning id stays in the guide with an explanation.
+        if (provider == Provider.SPECTRUM && method is TuneMethod.SpectrumChannel &&
+            settings.value?.spectrumMode == io.github.axon07.channelbox.data.SpectrumMode.INLINE &&
+            ExternalChannel.parse(channel.streamUrl)?.webTmsId == null
+        ) {
+            showToast("${channel.name} isn't in the web lineup yet - staying in the guide")
+            _guideToken.value++
+            return
+        }
         if (_current.value?.id != channel.id) makeCurrent(channel)
         player.stop()
         showBanner()
@@ -2052,7 +2062,10 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             val locked = ov[channelKey(saved.id)]?.locked == true || ov[groupKey(originalGroup(saved.groupTitle))]?.locked == true
             if (locked) return
         }
-        resume(saved)
+        // CB-18 beta: tune the fresh lineup entity, not the saved snapshot - the
+        // snapshot's stream URL predates web tuning ids, which forced the native app.
+        val fresh = repo.findChannel(saved.id, saved.name, saved.playlistId) ?: saved
+        resume(fresh)
     }
 
     suspend fun ensurePlaying() {

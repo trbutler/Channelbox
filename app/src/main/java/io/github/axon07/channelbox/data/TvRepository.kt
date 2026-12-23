@@ -6,6 +6,7 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -262,6 +263,17 @@ class TvRepository(
         return try {
             settings.migrateGuides()
             val s = settings.current()
+            // CB-18 beta: remember favourite ids and their channel numbers before the
+            // reload - a playlist change can rewrite a channel's id (its stream URL),
+            // and favourites keyed by the old id would silently drop out of the list.
+            val favIdsBefore: List<String> = try { db.channels().observeFavorites().first() } catch (e: Exception) { emptyList() }
+            val favNumberById: Map<String, Int> = try {
+                val byId = db.channels().getAll().associateBy { it.id }
+                favIdsBefore.mapNotNull { id ->
+                    val n = byId[id]?.number ?: Regex("tune/(\\d+)").find(id)?.groupValues?.get(1)?.toIntOrNull()
+                    n?.let { id to it }
+                }.toMap()
+            } catch (e: Exception) { emptyMap() }
             // Movies & shows are huge and change slowly: background reloads fetch them once a day.
             // A reload you start (or a new/changed playlist) always fetches them.
             val vodDue = !quickReload && (forceVod || System.currentTimeMillis() - s.lastVodRefresh > VOD_REFRESH_MS)
@@ -444,6 +456,21 @@ class TvRepository(
 
             val entities = lineup.finish(kept)
             db.channels().replaceAll(entities)
+            // CB-18 beta: re-point favourites whose channel id changed in this reload
+            // (matched by channel number) so they survive playlist URL changes.
+            try {
+                val newIds = entities.map { it.id }.toSet()
+                val byNumber = entities.associateBy { it.number }
+                favIdsBefore.forEachIndexed { i, oldId ->
+                    if (oldId !in newIds) {
+                        val target = favNumberById[oldId]?.let { byNumber[it] }
+                        if (target != null) {
+                            db.channels().removeFavorite(oldId)
+                            db.channels().addFavorite(FavoriteEntity(target.id, i))
+                        }
+                    }
+                }
+            } catch (e: Exception) { }
 
             // Your Jellyfin library, next to (or instead of) the provider's movies & shows.
             if (jellyfin.ready && (vodDue || !db.vod().hasPlaylist(JellyfinClient.PLAYLIST_ID))) {
