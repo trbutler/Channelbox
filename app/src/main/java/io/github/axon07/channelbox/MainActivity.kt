@@ -28,6 +28,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // CB-18: keep the Spectrum web session warm so inline tunes are fast.
+        try {
+            val warm = Intent("io.github.trbutler.cablebox.inline.PREWARM")
+                .setClassName(
+                    "io.github.trbutler.cablebox.inline",
+                    "io.github.trbutler.cablebox.inline.WarmService"
+                )
+            startService(warm)
+        } catch (e: Exception) { /* inline player not installed: native route still works */ }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
         setContent {

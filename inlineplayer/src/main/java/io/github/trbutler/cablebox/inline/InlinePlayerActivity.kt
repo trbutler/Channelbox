@@ -43,22 +43,10 @@ class InlinePlayerActivity : Activity() {
         private const val SPECTRUM_HOST = "watch.spectrum.net"
         val FLASH_TOKEN = Object()
 
-        @Volatile
-        private var runtime: GeckoRuntime? = null
-
-        fun runtime(app: android.app.Application): GeckoRuntime =
-            runtime ?: synchronized(this) {
-                runtime ?: GeckoRuntime.create(
-                    app,
-                    GeckoRuntimeSettings.Builder()
-                        .javaScriptEnabled(true)
-                        .consoleOutput(false)
-                        .build()
-                ).also { runtime = it }
-            }
     }
 
     private var session: GeckoSession? = null
+    private var geckoView: GeckoView? = null
     private var numbers: IntArray = IntArray(0)
     private var tmsids: LongArray = LongArray(0)
     private var names: Array<String> = emptyArray()
@@ -88,29 +76,13 @@ class InlinePlayerActivity : Activity() {
         setContentView(root)
 
         readSurfList(intent)
-        val s = GeckoSession(
-            GeckoSessionSettings.Builder()
-                .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_DESKTOP)
-                .userAgentOverride(DESKTOP_UA)
-                .build()
-        )
+        // Borrow the warm session (created by WarmService); never closed here.
+        try {
+            startService(Intent(this, WarmService::class.java))
+        } catch (e: Exception) { /* warm service is an optimization */ }
+        val s = WarmSession.ensure(application, intent.getLongExtra(EXTRA_TMSID, 0L))
         session = s
-        s.permissionDelegate = object : GeckoSession.PermissionDelegate {
-            override fun onContentPermissionRequest(session: GeckoSession, perm: GeckoSession.PermissionDelegate.ContentPermission): GeckoResult<Int>? {
-                val host = try { android.net.Uri.parse(perm.uri).host } catch (e: Exception) { null }
-                val grant = host == SPECTRUM_HOST && perm.permission in intArrayOf(
-                    GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS,
-                    GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
-                    GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE
-                )
-                Log.i(TAG, "PERM ${if (grant) "GRANT" else "DENY"} permission=${perm.permission} host=$host")
-                return GeckoResult.fromValue(
-                    if (grant) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
-                    else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
-                )
-            }
-        }
-        s.open(runtime(application))
+        geckoView = view
         view.setSession(s)
         val start = intent.getLongExtra(EXTRA_TMSID, 0L)
         if (start > 0) tuneTo(tmsid = start)
@@ -132,9 +104,7 @@ class InlinePlayerActivity : Activity() {
     }
 
     private fun tuneTo(tmsid: Long) {
-        val url = "https://$SPECTRUM_HOST/livetv?tmsid=$tmsid"
-        Log.i(TAG, "TUNE $url")
-        session?.loadUri(url)
+        WarmSession.tune(tmsid)
         val i = tmsids.indexOf(tmsid)
         if (i >= 0) {
             index = i
@@ -193,7 +163,9 @@ class InlinePlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
-        try { session?.close() } catch (e: Exception) { /* already closed */ }
+        // The session belongs to WarmSession: detach the view, keep the page alive.
+        try { geckoView?.releaseSession() } catch (e: Exception) { /* not attached */ }
+        geckoView = null
         session = null
         super.onDestroy()
     }
