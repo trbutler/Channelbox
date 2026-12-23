@@ -34,9 +34,9 @@ object WarmSession {
                 app,
                 GeckoRuntimeSettings.Builder()
                     .javaScriptEnabled(true)
-                    .consoleOutput(false)
+                    .consoleOutput(true) // page console -> logcat (GeckoConsole); the bridge script logs its progress there
                     .build()
-            ).also { runtime = it }
+            ).also { runtime = it; CBridge.install(app, it) }
         }
 
     @Synchronized
@@ -65,6 +65,7 @@ object WarmSession {
         }
         s.open(runtime(app))
         session = s
+        CBridge.attachSession(s)
         if (startTmsid > 0) tune(startTmsid)
         return s
     }
@@ -81,5 +82,19 @@ object WarmSession {
         currentTmsid = tmsid
         loaded = true
         s.loadUri(url)
+    }
+
+    /**
+     * Lineup harvest: reload the live page with cbharvest=1 so the bridge
+     * content script fetches the guide channel list in page context and
+     * streams it to CBridge (which writes filesDir/channels.json).
+     */
+    @Synchronized
+    fun harvest() {
+        val s = session ?: return
+        Log.i(TAG, "HARVEST load livetv?tmsid=66268&cbharvest=1")
+        currentTmsid = 66268L
+        loaded = true
+        s.loadUri("https://$SPECTRUM_HOST/livetv?tmsid=66268&cbharvest=1")
     }
 }

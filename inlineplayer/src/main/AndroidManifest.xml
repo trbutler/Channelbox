@@ -16,6 +16,7 @@
             android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="io.github.trbutler.cablebox.INLINE_TUNE" />
+                <action android:name="io.github.trbutler.cablebox.inline.HARVEST" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

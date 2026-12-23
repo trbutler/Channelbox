@@ -33,6 +33,7 @@ class InlinePlayerActivity : Activity() {
     companion object {
         private const val TAG = "InlinePlayer"
         const val ACTION_TUNE = "io.github.trbutler.cablebox.INLINE_TUNE"
+        const val ACTION_HARVEST = "io.github.trbutler.cablebox.inline.HARVEST"
         const val EXTRA_TMSID = "tmsid"
         const val EXTRA_NUMBERS = "numbers"
         const val EXTRA_TMSIDS = "tmsids"
@@ -86,6 +87,7 @@ class InlinePlayerActivity : Activity() {
         view.setSession(s)
         val start = intent.getLongExtra(EXTRA_TMSID, 0L)
         if (start > 0) tuneTo(tmsid = start)
+        if (intent.action == ACTION_HARVEST) WarmSession.harvest()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -94,6 +96,7 @@ class InlinePlayerActivity : Activity() {
         readSurfList(intent)
         val target = intent.getLongExtra(EXTRA_TMSID, 0L)
         if (target > 0) tuneTo(tmsid = target)
+        if (intent.action == ACTION_HARVEST) WarmSession.harvest()
     }
 
     private fun readSurfList(intent: Intent) {
