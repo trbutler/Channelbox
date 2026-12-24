@@ -89,6 +89,20 @@ object WarmSession {
      * content script fetches the guide channel list in page context and
      * streams it to CBridge (which writes filesDir/channels.json).
      */
+    /**
+     * DVR reachability probe: reload the live page with cbdvr=1 so the
+     * bridge content script asks the cDVR API (quota + recorded list,
+     * read-only) in page context and logs statuses/counts via CBridge.
+     */
+    @Synchronized
+    fun dvrProbe() {
+        val s = session ?: return
+        Log.i(TAG, "DVR load livetv?tmsid=66268&cbdvr=1")
+        currentTmsid = 66268L
+        loaded = true
+        s.loadUri("https://$SPECTRUM_HOST/livetv?tmsid=66268&cbdvr=1")
+    }
+
     @Synchronized
     fun harvest() {
         val s = session ?: return

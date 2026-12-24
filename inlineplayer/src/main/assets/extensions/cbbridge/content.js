@@ -22,9 +22,10 @@
  */
 (function () {
   if (window.__cbBridgeStarted) return;
-  if (location.search.indexOf("cbharvest=1") === -1) return;
+  var DVR = location.search.indexOf("cbdvr=1") !== -1;
+  if (!DVR && location.search.indexOf("cbharvest=1") === -1) return;
   window.__cbBridgeStarted = true;
-  console.log("CBridge: content script injected, harvest mode");
+  console.log("CBridge: content script injected, " + (DVR ? "dvr probe" : "harvest") + " mode");
 
   var PATH = "/ipvs/api/smarttv/nmdepgs/v1/guide/channels";
   var CHUNK = 24 * 1024;
@@ -369,5 +370,63 @@
     }
   }
 
-  main();
+  // DVR reachability probe (read-only): ask the cDVR API for the
+  // account quota and the recorded-programs list from inside the
+  // signed-in page, reusing the harvest's token discovery. Only
+  // HTTP statuses, JSON key names and array lengths are reported -
+  // never bodies, values or tokens. Nothing is scheduled or changed.
+  async function dvrMain() {
+    try {
+      if (document.readyState !== "complete") {
+        await new Promise(function (res) {
+          window.addEventListener("load", res, { once: true });
+        });
+      }
+      log("dvr probe: page loaded; waiting for app boot");
+      await sleep(6000);
+      var found = discover();
+      var tokens = collectTokens();
+      log("dvr probe: " + tokens.length + " token candidates in storage");
+      var origins = [];
+      if (found.apiOrigin) origins.push(found.apiOrigin);
+      if (origins.indexOf(location.origin) === -1) origins.push(location.origin);
+      var targets = [
+        "/ipvs/api/smarttv/cdvr/v1/quota",
+        "/ipvs/api/smarttv/cdvr/v1/programs"
+      ];
+      var attempts = [null].concat(tokens);
+      for (var t = 0; t < targets.length; t++) {
+        var settled = false;
+        for (var o = 0; o < origins.length && !settled; o++) {
+          for (var a = 0; a < attempts.length && !settled; a++) {
+            var cand = attempts[a];
+            try {
+              var res = await fetchText(origins[o] + targets[t], cand ? cand.token : null);
+              var summary = "";
+              if (res.ok) {
+                try {
+                  var j = JSON.parse(res.text);
+                  summary = Array.isArray(j) ? "json array len " + j.length
+                    : "json keys " + Object.keys(j).slice(0, 12).join(",");
+                } catch (e) { summary = "non-json " + res.text.length + " chars"; }
+              }
+              log("dvr probe " + targets[t] + " @ " + origins[o] +
+                  " (" + (cand ? cand.where : "no token") + ") -> HTTP " + res.status +
+                  (summary ? ", " + summary : ""));
+              if (res.status !== 400 && res.status !== 401 && res.status !== 404) settled = true;
+              if (res.status === 404) break; // wrong host; try the next origin
+            } catch (e) {
+              log("dvr probe fetch failed: " + (e && e.message ? e.message : e));
+              settled = true;
+            }
+          }
+        }
+      }
+      log("dvr probe sent");
+    } catch (e) {
+      fail(e && e.message ? e.message : String(e));
+    }
+  }
+
+  if (DVR) { dvrMain(); } else { main(); }
 })();

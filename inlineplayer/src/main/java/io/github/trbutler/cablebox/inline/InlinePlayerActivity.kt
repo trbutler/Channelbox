@@ -34,6 +34,7 @@ class InlinePlayerActivity : Activity() {
         private const val TAG = "InlinePlayer"
         const val ACTION_TUNE = "io.github.trbutler.cablebox.INLINE_TUNE"
         const val ACTION_HARVEST = "io.github.trbutler.cablebox.inline.HARVEST"
+        const val ACTION_DVR = "io.github.trbutler.cablebox.inline.DVR"
         const val EXTRA_TMSID = "tmsid"
         const val EXTRA_NUMBERS = "numbers"
         const val EXTRA_TMSIDS = "tmsids"
@@ -88,6 +89,7 @@ class InlinePlayerActivity : Activity() {
         val start = intent.getLongExtra(EXTRA_TMSID, 0L)
         if (start > 0) tuneTo(tmsid = start)
         if (intent.action == ACTION_HARVEST) WarmSession.harvest()
+        if (intent.action == ACTION_DVR) WarmSession.dvrProbe()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -97,6 +99,7 @@ class InlinePlayerActivity : Activity() {
         val target = intent.getLongExtra(EXTRA_TMSID, 0L)
         if (target > 0) tuneTo(tmsid = target)
         if (intent.action == ACTION_HARVEST) WarmSession.harvest()
+        if (intent.action == ACTION_DVR) WarmSession.dvrProbe()
     }
 
     private fun readSurfList(intent: Intent) {
