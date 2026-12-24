@@ -144,7 +144,32 @@ class InlinePlayerActivity : Activity() {
         handler.postDelayed(commit, 1200)
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+    // The harness gets input FIRST: GeckoView consumes digit keys as web content
+    // input before onKeyDown ever runs, which is why the digit handler below used
+    // to be dead code. dispatchKeyEvent sits ahead of the view hierarchy, so the
+    // harness keys are claimed here (act on DOWN, swallow the matching UP).
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isHarnessKey(event.keyCode)) {
+            val isDigit = event.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 ||
+                event.keyCode in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9
+            if (event.action == KeyEvent.ACTION_DOWN && (!isDigit || event.repeatCount == 0)) {
+                harnessKey(event.keyCode)
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun isHarnessKey(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
+        KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
+        KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV, KeyEvent.KEYCODE_BACK -> true
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> true
+        in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> true
+        else -> false
+    }
+
+    private fun harnessKey(keyCode: Int): Boolean {
         when (keyCode) {
             KeyEvent.KEYCODE_CHANNEL_UP -> { surf(1); return true }
             KeyEvent.KEYCODE_CHANNEL_DOWN -> { surf(-1); return true }
@@ -162,7 +187,12 @@ class InlinePlayerActivity : Activity() {
             return true
         }
         // Media keys, DPAD, everything else: the page's player handles them.
-        return super.onKeyDown(keyCode, event)
+        return false
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        // Reached only for keys dispatchKeyEvent did not claim.
+        return if (harnessKey(keyCode)) true else super.onKeyDown(keyCode, event)
     }
 
     override fun onDestroy() {
