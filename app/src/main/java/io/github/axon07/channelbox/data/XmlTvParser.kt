@@ -90,20 +90,34 @@ class XmlTvParser(private val parser: XmlPullParser) {
     }
 
     companion object {
-        /** Parses XMLTV times like "20261116183000 +0000" (offset optional, seconds optional). */
+        /** Parses XMLTV times like "20261116183000 +0000" (offset optional, seconds optional).
+         *  Pure integer math (days-from-civil): the old version allocated a
+         *  GregorianCalendar plus half a dozen substrings per timestamp, and a full
+         *  guide carries ~15k timestamps. Same results, no allocations. */
         fun parseTime(value: String?): Long? {
             val t = value?.trim() ?: return null
-            val digits = t.takeWhile { it.isDigit() }
-            if (digits.length < 12) return null
-            fun num(a: Int, b: Int) = digits.substring(a, b).toInt()
-            val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
-            cal.clear()
-            cal.set(
-                num(0, 4), num(4, 6) - 1, num(6, 8),
-                num(8, 10), num(10, 12), if (digits.length >= 14) num(12, 14) else 0,
-            )
-            var millis = cal.timeInMillis
-            val tz = t.substring(digits.length).trim()
+            var digitCount = 0
+            while (digitCount < t.length && t[digitCount].isDigit()) digitCount++
+            if (digitCount < 12) return null
+            fun num(a: Int, b: Int): Int {
+                var v = 0
+                for (i in a until b) v = v * 10 + (t[i] - '0')
+                return v
+            }
+            val month = num(4, 6)
+            val day = num(6, 8)
+            // Days from civil date (Howard Hinnant's algorithm), epoch 1970-01-01.
+            var y = num(0, 4)
+            if (month <= 2) y -= 1
+            val era = Math.floorDiv(y, 400)
+            val yoe = y - era * 400
+            val mp = if (month > 2) month - 3 else month + 9
+            val doy = (153 * mp + 2) / 5 + day - 1
+            val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+            val days = era * 146_097L + doe - 719_468L
+            var millis = (((days * 24 + num(8, 10)) * 60 + num(10, 12)) * 60 +
+                (if (digitCount >= 14) num(12, 14) else 0)) * 1_000L
+            val tz = t.substring(digitCount).trim()
             if (tz.length >= 5 && (tz[0] == '+' || tz[0] == '-')) {
                 val hours = tz.substring(1, 3).toIntOrNull() ?: 0
                 val minutes = tz.substring(3, 5).toIntOrNull() ?: 0

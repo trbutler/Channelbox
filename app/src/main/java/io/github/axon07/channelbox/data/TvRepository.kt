@@ -861,6 +861,7 @@ class TvRepository(
             batch.clear()
         }
 
+        val fetchStart = System.currentTimeMillis()
         http.download(url) { input ->
             val parser = Xml.newPullParser()
             // Forgiving about small mistakes in hand-made or merged guide files.
@@ -881,6 +882,7 @@ class TvRepository(
             )
             flush()
         }
+        android.util.Log.i("TvRepository", "guide fetch ${url.substringAfterLast('/')} took ${System.currentTimeMillis() - fetchStart} ms, $count programmes")
         matcher.finish()
         filled += fromThisSource
         matcher.releaseEmpty(filled)
@@ -889,7 +891,9 @@ class TvRepository(
 
     companion object {
         const val HOUR = 3_600_000L
-        private const val BATCH = 2_000
+        // 10k rows per flush: a full guide is ~7.5k programmes, so one flush =
+        // one transaction and one Room invalidation instead of four of each.
+        private const val BATCH = 10_000
         /** Free space inside the database worth rewriting the file for. */
         private const val COMPACT_MIN_BYTES = 64L * 1024 * 1024
         fun normalizeName(name: String): String = EpgMatcher.normalizeName(name)
