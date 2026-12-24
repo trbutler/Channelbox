@@ -224,8 +224,11 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     /** Movie/episode waiting for "Resume or start over?", with where you stopped. */
     var vodResume by remember { mutableStateOf<Triple<VodEntity, VodEntity?, Long>?>(null) }
     val scope = rememberCoroutineScope()
-    /** Last key press or touch, for closing the guide/menus when idle. */
-    var lastInput by remember { mutableLongStateOf(android.os.SystemClock.uptimeMillis()) }
+    /** Last key press or touch, for closing the guide/menus when idle.
+     *  Plain AtomicLong, NOT Compose state: as state, every key press (down AND up)
+     *  recomposed all of TvAppContent and restarted the idle effect. The effect
+     *  below polls this instead. */
+    val lastInput = remember { java.util.concurrent.atomic.AtomicLong(android.os.SystemClock.uptimeMillis()) }
     var digits by remember { mutableStateOf("") }
     var bannerVisible by remember { mutableStateOf(false) }
     var touchBar by remember { mutableStateOf(false) }
@@ -1185,13 +1188,18 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     }
     // Guide and menus close back to TV after a while with no button pressed.
     val idleModes = mode == Mode.GUIDE || mode == Mode.GROUPS || mode == Mode.CHANNEL_LIST || mode == Mode.PROGRAM_MENU
-    LaunchedEffect(mode, lastInput, settings.idleCloseSeconds) {
+    LaunchedEffect(mode, settings.idleCloseSeconds) {
         val seconds = settings.idleCloseSeconds
-        if (!idleModes || seconds <= 0 || current == null) return@LaunchedEffect
-        kotlinx.coroutines.delay(seconds * 1000L)
-        // Cablebox: an external channel has no picture here – the guide stays up.
-        if (ExternalChannel.isExternal(vm.current.value?.streamUrl)) return@LaunchedEffect
-        mode = Mode.PLAYER
+        if (!idleModes || seconds <= 0) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(1_000)
+            if (current == null) continue
+            if (android.os.SystemClock.uptimeMillis() - lastInput.get() < seconds * 1000L) continue
+            // Cablebox: an external channel has no picture here – the guide stays up.
+            if (ExternalChannel.isExternal(vm.current.value?.streamUrl)) return@LaunchedEffect
+            mode = Mode.PLAYER
+            return@LaunchedEffect
+        }
     }
     // "Update available" prompt: shown over whatever screen is open (but not during first setup).
     // Keyed on setup too, so a prompt that arrived during setup shows as soon as setup is done.
@@ -1334,7 +1342,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
             // In the guide, the space around the preview window is the guide's colour, not a black frame.
             .background(if (mode in GUIDE_MODES && !inPip) Palette.Background else Color.Black)
             .onPreviewKeyEvent {
-                lastInput = android.os.SystemClock.uptimeMillis()
+                lastInput.set(android.os.SystemClock.uptimeMillis())
                 val native = it.nativeKeyEvent
                 // After a long OK opened a menu, the rest of that press (repeats and the release)
                 // must not reach the menu, or it picks the first item and closes straight away.
@@ -1376,7 +1384,7 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
                 awaitPointerEventScope {
                     while (true) {
                         awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                        lastInput = android.os.SystemClock.uptimeMillis()
+                        lastInput.set(android.os.SystemClock.uptimeMillis())
                     }
                 }
             }

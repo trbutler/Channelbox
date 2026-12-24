@@ -611,11 +611,13 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             }
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    /** Wall clock, ticking every 15 s – drives progress bars and the "now" line. */
+    /** Wall clock, ticking every 60 s – drives progress bars and the "now" line.
+     *  (Was 15 s; each tick recomposed the top level. A minute's step is invisible
+     *  on a 2-hour guide ruler and in programme progress bars.) */
     val now: StateFlow<Long> = flow {
         while (true) {
             emit(System.currentTimeMillis())
-            delay(15_000)
+            delay(60_000)
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, System.currentTimeMillis())
 

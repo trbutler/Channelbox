@@ -201,7 +201,16 @@ private fun GuideScreenContent(
 ) {
     val m = guideMetrics()
     LaunchedEffect(state.row, channels.size) {
-        if (channels.isNotEmpty()) state.listState.scrollToItem((state.row - 2).coerceAtLeast(0))
+        if (channels.isEmpty()) return@LaunchedEffect
+        // Scroll only when the focused row leaves a comfortable window. The old
+        // unconditional scrollToItem(row - 2) restarted layout on EVERY up/down
+        // press, even when the row was already on screen.
+        val visible = state.listState.layoutInfo.visibleItemsInfo
+        val first = visible.firstOrNull()?.index ?: 0
+        val last = visible.lastOrNull()?.index ?: 0
+        if (state.row < first + 2 || state.row > last - 2) {
+            state.listState.scrollToItem((state.row - 2).coerceAtLeast(0))
+        }
     }
 
     val selectedChannel = channels.getOrNull(state.row)

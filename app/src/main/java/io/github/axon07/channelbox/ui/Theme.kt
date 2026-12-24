@@ -98,7 +98,12 @@ fun ChannelLogo(url: String?, name: String, modifier: Modifier = Modifier) {
             )
         } else {
             AsyncImage(
-                model = url,
+                model = coil.request.ImageRequest.Builder(LocalContext.current)
+                    .data(url)
+                    // Logos render in a small guide cell; decoding the full-size
+                    // original (often 512-1000 px) per row wasted CPU and memory.
+                    .size(240, 135)
+                    .build(),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 onError = { failed = true },
