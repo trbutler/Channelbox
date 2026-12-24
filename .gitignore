@@ -11,3 +11,4 @@
 .cxx/
 *.keystore
 *.jks
+inlineplayer/build/
