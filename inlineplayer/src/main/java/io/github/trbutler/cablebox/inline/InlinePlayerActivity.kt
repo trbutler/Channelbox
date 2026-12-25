@@ -22,8 +22,9 @@ import org.mozilla.geckoview.GeckoView
  *
  * The harness owns the keys, like everywhere else in Cablebox: CHANNEL_UP/DOWN surf the
  * web-capable channel list passed in the launch intent, digits tune by channel number,
- * BACK/GUIDE return to Cablebox. Everything else (media keys included) goes to the page,
- * whose player registers MediaSession handlers.
+ * DPAD up/down surf too (the page ignores them, and the arrow ring is what a viewer
+ * reaches for first), BACK/GUIDE return to Cablebox. Everything else (media keys
+ * included) goes to the page, whose player registers MediaSession handlers.
  *
  * DRM (media-key-system-access) and autoplay are pre-granted for watch.spectrum.net only,
  * so no permission prompt ever reaches the viewer.
@@ -166,6 +167,7 @@ class InlinePlayerActivity : Activity() {
     private fun isHarnessKey(keyCode: Int): Boolean = when (keyCode) {
         KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
         KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
         KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV, KeyEvent.KEYCODE_BACK -> true
         in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> true
         in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> true
@@ -178,6 +180,8 @@ class InlinePlayerActivity : Activity() {
             KeyEvent.KEYCODE_CHANNEL_DOWN -> { surf(-1); return true }
             KeyEvent.KEYCODE_PAGE_UP -> { surf(1); return true }
             KeyEvent.KEYCODE_PAGE_DOWN -> { surf(-1); return true }
+            KeyEvent.KEYCODE_DPAD_UP -> { surf(1); return true }
+            KeyEvent.KEYCODE_DPAD_DOWN -> { surf(-1); return true }
             KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV -> { finish(); return true }
             KeyEvent.KEYCODE_BACK -> { finish(); return true }
         }
