@@ -365,6 +365,8 @@ class SettingsStore(private val context: Context) {
         val IDLE_CLOSE = intPreferencesKey("idle_close_seconds")
         val GUIDE_DAYS = intPreferencesKey("guide_days")
         val PIN_HASH = stringPreferencesKey("pin_hash")
+        val CONTROL_TOKEN = stringPreferencesKey("cb13_control_token")
+        val CONTROL_TOKEN_CLAIMED = booleanPreferencesKey("cb13_control_token_claimed")
         val PIN_SETTINGS = booleanPreferencesKey("pin_settings")
         val DNS = stringPreferencesKey("net_dns")
         val DNS_URL = stringPreferencesKey("net_dns_url")
@@ -655,6 +657,22 @@ class SettingsStore(private val context: Context) {
     }
     suspend fun setGuidePastHours(hours: Int) = context.dataStore.edit { it[Keys.GUIDE_PAST] = hours }
     suspend fun setLastGuideRefresh(time: Long) = context.dataStore.edit { it[Keys.LAST_GUIDE_REFRESH] = time }
+
+    /** CB-13: the LAN control service's bearer token, made on first ask and kept. */
+    suspend fun controlToken(): String {
+        context.dataStore.data.first()[Keys.CONTROL_TOKEN]?.let { if (it.isNotEmpty()) return it }
+        val bytes = ByteArray(24).also { java.security.SecureRandom().nextBytes(it) }
+        val made = bytes.joinToString("") { "%02x".format(it) }
+        context.dataStore.edit { prefs ->
+            if (prefs[Keys.CONTROL_TOKEN].isNullOrEmpty()) prefs[Keys.CONTROL_TOKEN] = made
+        }
+        return context.dataStore.data.first()[Keys.CONTROL_TOKEN] ?: made
+    }
+
+    suspend fun controlTokenClaimed(): Boolean =
+        context.dataStore.data.first()[Keys.CONTROL_TOKEN_CLAIMED] == true
+
+    suspend fun claimControlToken() = context.dataStore.edit { it[Keys.CONTROL_TOKEN_CLAIMED] = true }
 
     /**
      * Guide links typed into a playlist (older versions, the setup screen, the phone link) become

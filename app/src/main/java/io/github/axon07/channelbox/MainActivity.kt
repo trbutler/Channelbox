@@ -7,7 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import android.content.res.Configuration
+import android.view.KeyEvent
 import io.github.axon07.channelbox.system.AutoFrameRate
+import io.github.axon07.channelbox.system.ControlService
 import io.github.axon07.channelbox.system.RemoteAccessibilityService
 import io.github.axon07.channelbox.system.SetTopBox
 import androidx.lifecycle.Lifecycle
@@ -37,6 +39,10 @@ class MainActivity : ComponentActivity() {
                 )
             startService(warm)
         } catch (e: Exception) { /* inline player not installed: native route still works */ }
+        // CB-13: the resident control service - the web remote's production pipe,
+        // so the box never needs a debug-bridge tunnel to be controlled.
+        ControlService.handler = controlHandler
+        ControlService.start(applicationContext)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
         setContent {
@@ -73,6 +79,65 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleRemote(intent)
+    }
+
+    /**
+     * CB-13: commands from the resident control service, in the app's own terms.
+     * Tunes and guide requests go out as the same self-delivered intent the
+     * accessibility service uses, so they behave the same from every surface.
+     */
+    private val controlHandler = object : ControlService.Handler {
+        override fun stateJson(): String {
+            val cur = vm.current.value
+            return org.json.JSONObject()
+                .put("service", "cb13")
+                .put("app", "cablebox")
+                .put("foreground", onScreen)
+                .put("channel", cur?.number ?: org.json.JSONObject.NULL)
+                .put("name", cur?.name ?: "")
+                .toString()
+        }
+
+        override fun tune(number: Int) = frontIntent(RemoteAccessibilityService.CMD_NUMBER, number)
+
+        override fun guide() = frontIntent(RemoteAccessibilityService.CMD_GUIDE, 0)
+
+        override fun key(key: String): String? {
+            when (key) {
+                "channelup" -> { vm.remote(RemoteAccessibilityService.CMD_ZAP, 1); return null }
+                "channeldown" -> { vm.remote(RemoteAccessibilityService.CMD_ZAP, -1); return null }
+                "last" -> { vm.remote(RemoteAccessibilityService.CMD_LAST, 0); return null }
+                "guide" -> { guide(); return null }
+            }
+            val code = KEY_CODES[key] ?: return "unknown key: $key"
+            if (!onScreen) return "Cablebox is not on screen"
+            var sent = false
+            val latch = java.util.concurrent.CountDownLatch(1)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                runCatching {
+                    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                    sent = true
+                }
+                latch.countDown()
+            }
+            latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            return if (sent) null else "key not delivered"
+        }
+
+        private fun frontIntent(command: String, value: Int) {
+            val intent = Intent(this@MainActivity, MainActivity::class.java)
+                .setAction(RemoteAccessibilityService.ACTION_REMOTE)
+                .putExtra(RemoteAccessibilityService.EXTRA_COMMAND, command)
+                .putExtra(RemoteAccessibilityService.EXTRA_VALUE, value)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            runCatching { startActivity(intent) }
+        }
+    }
+
+    override fun onDestroy() {
+        if (ControlService.handler === controlHandler) ControlService.handler = null
+        super.onDestroy()
     }
 
     /** Cablebox: a remote key pressed while another app was on screen (see RemoteAccessibilityService). */
@@ -119,5 +184,22 @@ class MainActivity : ComponentActivity() {
         /** True while Channelbox is on screen (so boot / wake don't start it twice). */
         @Volatile
         var onScreen = false
+
+        /** CB-13: key names the control service can send as real key presses. */
+        private val KEY_CODES = mapOf(
+            "up" to KeyEvent.KEYCODE_DPAD_UP,
+            "down" to KeyEvent.KEYCODE_DPAD_DOWN,
+            "left" to KeyEvent.KEYCODE_DPAD_LEFT,
+            "right" to KeyEvent.KEYCODE_DPAD_RIGHT,
+            "ok" to KeyEvent.KEYCODE_DPAD_CENTER,
+            "center" to KeyEvent.KEYCODE_DPAD_CENTER,
+            "back" to KeyEvent.KEYCODE_BACK,
+            "home" to KeyEvent.KEYCODE_HOME,
+            "menu" to KeyEvent.KEYCODE_MENU,
+            "0" to KeyEvent.KEYCODE_0, "1" to KeyEvent.KEYCODE_1, "2" to KeyEvent.KEYCODE_2,
+            "3" to KeyEvent.KEYCODE_3, "4" to KeyEvent.KEYCODE_4, "5" to KeyEvent.KEYCODE_5,
+            "6" to KeyEvent.KEYCODE_6, "7" to KeyEvent.KEYCODE_7, "8" to KeyEvent.KEYCODE_8,
+            "9" to KeyEvent.KEYCODE_9,
+        )
     }
 }
