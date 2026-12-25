@@ -756,8 +756,11 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
         digits = ""
         if (n == null) return
         if (mode == Mode.GUIDE) {
-            val i = visible.indexOfFirst { it.number == n }
-            if (i >= 0) guide.row = i
+            // Cablebox: a typed number tunes from the guide too, like a real cable
+            // box - the same path OK on the current programme takes. A number with
+            // no channel just leaves the guide where it is.
+            val ch = allChannels.firstOrNull { it.number == n } ?: return
+            tuneAndWatch(ch)
         } else {
             vm.tuneNumber(n)
         }
