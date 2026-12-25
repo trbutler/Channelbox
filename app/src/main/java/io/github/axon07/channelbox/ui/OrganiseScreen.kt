@@ -103,7 +103,7 @@ private fun GroupsOrganiser(vm: TvViewModel, focusToken: Int, onOpen: (String) -
 
     Column(Modifier.fillMaxSize()) {
         Header(
-            "Organise groups",
+            "Organize groups",
             when {
                 moving != null -> "▲ ▼ move · OK to put it here"
                 touchInput() -> "Tap to select · › open a group's channels · drag ⠿ to move a group"
@@ -129,7 +129,7 @@ private fun GroupsOrganiser(vm: TvViewModel, focusToken: Int, onOpen: (String) -
         LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxSize()) {
             item(key = FAVOURITES) {
                 OrgRow(
-                    title = "★  Favourites",
+                    title = "★  Favorites",
                     detail = "$favCount channels · ▶ to sort",
                     checked = null,
                     dim = false,
@@ -178,7 +178,7 @@ private fun ChannelsOrganiser(vm: TvViewModel, group: String, onBack: () -> Unit
     var moving by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(channels, moving) { if (moving == null) { order.clear(); order.addAll(channels.map { it.channel.id }) } }
     val byId = channels.associateBy { it.channel.id }
-    val title = if (favourites) "Favourites" else vm.organiseGroups.collectAsState().value.firstOrNull { it.original == group }?.shown ?: group
+    val title = if (favourites) "Favorites" else vm.organiseGroups.collectAsState().value.firstOrNull { it.original == group }?.shown ?: group
 
     Column(Modifier.fillMaxSize()) {
         Header(
@@ -187,13 +187,13 @@ private fun ChannelsOrganiser(vm: TvViewModel, group: String, onBack: () -> Unit
                 moving != null -> "▲ ▼ move · OK to put it here"
                 favourites && touchInput() -> "Tap to select · drag ⠿ to move a channel · Back to groups"
                 favourites -> "OK select · hold OK to move a channel · Back to groups"
-                else -> "OK select channels, then add them to Favourites or hide them · Back to groups"
+                else -> "OK select channels, then add them to Favorites or hide them · Back to groups"
             },
         )
         val sel = selected.toList()
         val actions = buildList<Pair<String, () -> Unit>> {
-            if (!favourites) add("★ Add to Favourites${count(sel.size)}" to { vm.addFavorites(sel); selected.clear() })
-            add("Remove from Favourites${count(sel.size)}" to { vm.removeFavorites(sel); selected.clear() })
+            if (!favourites) add("★ Add to Favorites${count(sel.size)}" to { vm.addFavorites(sel); selected.clear() })
+            add("Remove from Favorites${count(sel.size)}" to { vm.removeFavorites(sel); selected.clear() })
             add("Hide${count(sel.size)}" to { vm.setChannelsHidden(sel, true); selected.clear() })
             add("Show${count(sel.size)}" to { vm.setChannelsHidden(sel, false); selected.clear() })
             add("Select all" to { selected.clear(); selected.addAll(order) })
@@ -209,7 +209,7 @@ private fun ChannelsOrganiser(vm: TvViewModel, group: String, onBack: () -> Unit
         }
         if (channels.isEmpty()) {
             Text(
-                if (favourites) "No favourites yet – open a group and add some." else "No channels in this group.",
+                if (favourites) "No favorites yet – open a group and add some." else "No channels in this group.",
                 fontSize = 14.sp, color = Palette.TextDim, modifier = Modifier.padding(top = 20.dp),
             )
             return@Column

@@ -171,6 +171,15 @@ fun GuideScreen(
      */
     previewContent: (@Composable () -> Unit)? = null,
 ) {
+    // Cablebox: the process lives for days, so a guide window positioned hours ago
+    // (an earlier session's browsing) must not greet the viewer when the guide is
+    // reopened. If the whole window is in the past, take the same jump to now the
+    // ruler clock tap performs. A window still holding the present, or one the
+    // viewer deliberately shifted into the future, is left exactly as it was.
+    LaunchedEffect(Unit) {
+        if (now >= guideStart + GUIDE_SPAN) onNow()
+    }
+
     // Every row of this list uses the same column sizes (channel numbers as wide as the longest).
     androidx.compose.runtime.CompositionLocalProvider(LocalGuideMetrics provides guideMetricsFor(channels)) {
         GuideScreenContent(state = state, channels = channels, programs = programs, filterLabel = filterLabel, guideStart = guideStart, now = now, playingId = playingId, favorites = favorites, recordingKeys = recordingKeys, canCatchUp = canCatchUp, timeFormat = timeFormat, onTune = onTune, onProgram = onProgram, onMenu = onMenu, onGroups = onGroups, onShift = onShift, onNow = onNow, onClose = onClose, previewContent = previewContent)

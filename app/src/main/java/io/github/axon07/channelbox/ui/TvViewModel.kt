@@ -79,7 +79,7 @@ sealed interface ChannelFilter {
     }
 
     data object Favorites : ChannelFilter {
-        override val label = "Favourites"
+        override val label = "Favorites"
     }
 
     /** Every channel from one playlist (shown when more than one is in use). */
@@ -368,12 +368,12 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     fun addFavorites(ids: List<String>) = viewModelScope.launch {
         val new = ids.filter { it !in favorites.value }
         repo.addFavorites(new)
-        showToast(if (new.isEmpty()) "Already in Favourites" else "${new.size} added to Favourites")
+        showToast(if (new.isEmpty()) "Already in Favorites" else "${new.size} added to Favorites")
     }
 
     fun removeFavorites(ids: List<String>) = viewModelScope.launch {
         repo.removeFavorites(ids)
-        showToast("${ids.size} removed from Favourites")
+        showToast("${ids.size} removed from Favorites")
     }
 
     fun setFavoriteOrder(ids: List<String>) = viewModelScope.launch { repo.setFavoriteOrder(ids) }
@@ -1911,7 +1911,11 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             settings.value?.spectrumMode == io.github.axon07.channelbox.data.SpectrumMode.INLINE &&
             parsed?.webTmsId != null
         ) {
-            val web = visibleChannels.value.mapNotNull { ch ->
+            // The surf list is every web-tunable channel the provider carries,
+            // never the guide's current filter: a group/favourites filter left
+            // selected in the guide must not shrink what CH up/down and typed
+            // digits can reach while watching (it silently emptied the list).
+            val web = allChannels.value.mapNotNull { ch ->
                 val p = ExternalChannel.parse(ch.streamUrl) ?: return@mapNotNull null
                 val tms = p.webTmsId ?: return@mapNotNull null
                 Triple(p.number, tms, ch.name)

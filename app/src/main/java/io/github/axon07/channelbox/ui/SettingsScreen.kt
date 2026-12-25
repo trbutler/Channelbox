@@ -398,7 +398,7 @@ private fun PlaylistSettings(
         SettingCard(
             title = if (confirmClear) "Press again to clear and reload" else "Clear saved channels and reload",
             description = "Deletes all saved channels, movies & shows and guide, then loads your playlists fresh. " +
-                "Favourites, recordings and your own names and numbers are kept.",
+                "Favorites, recordings and your own names and numbers are kept.",
             highlight = confirmClear,
             onClick = {
                 if (confirmClear) {
@@ -417,14 +417,14 @@ private fun PlaylistSettings(
     ) { uri -> uri?.let { vm.restoreFrom(it) } }
     SettingCard(
         title = "Back up data",
-        description = "Save playlists, settings, favourites and channel changes to a file. It includes your logins – keep it private",
+        description = "Save playlists, settings, favorites and channel changes to a file. It includes your logins – keep it private",
         onClick = {
             try { saveFile.launch(vm.backupFileName()) } catch (e: android.content.ActivityNotFoundException) { vm.backupToDownloads() }
         },
     )
     SettingCard(
         title = "Restore data",
-        description = "Load a backup file. Replaces your current settings, favourites and channel changes",
+        description = "Load a backup file. Replaces your current settings, favorites and channel changes",
         onClick = {
             try { openFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
             catch (e: android.content.ActivityNotFoundException) { vm.restoreLatest() }
@@ -436,8 +436,8 @@ private fun PlaylistSettings(
 @Composable
 private fun GuideSettings(settings: AppSettings, vm: TvViewModel, onOrganise: () -> Unit, openPage: (Page) -> Unit) {
     SettingCard(
-        title = "Organise channels & groups",
-        description = "Hide many groups at once, put them in your order, add lots of channels to Favourites and sort them",
+        title = "Organize channels & groups",
+        description = "Hide many groups at once, put them in your order, add lots of channels to Favorites and sort them",
         onClick = onOrganise,
     )
     SettingCard(
@@ -1523,7 +1523,7 @@ private fun SubPage(
                 }
                 SettingCard(
                     title = if (confirmRemove) "Press again to remove" else "Remove playlist",
-                    description = "Deletes its channels, movies & shows and guide from this device. Favourites and recordings are kept.",
+                    description = "Deletes its channels, movies & shows and guide from this device. Favorites and recordings are kept.",
                     highlight = confirmRemove,
                     onClick = {
                         if (confirmRemove) {

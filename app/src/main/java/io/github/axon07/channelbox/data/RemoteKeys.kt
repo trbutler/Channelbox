@@ -53,7 +53,7 @@ enum class RemoteAction(val label: String) {
     INFO("Show / hide info"),
     OPTIONS("Options menu"),
     SEARCH("Search"),
-    FAVOURITE("Add / remove favourite"),
+    FAVOURITE("Add / remove favorite"),
     PLAY_PAUSE("Pause / resume live TV"),
     REWIND("Rewind"),
     FAST_FORWARD("Fast forward"),
