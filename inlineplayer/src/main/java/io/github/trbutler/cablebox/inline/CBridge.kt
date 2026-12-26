@@ -3,6 +3,7 @@ package io.github.trbutler.cablebox.inline
 import android.app.Application
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
@@ -40,8 +41,10 @@ object CBridge {
     @Volatile private var appRef: Application? = null
     @Volatile private var activePort: WebExtension.Port? = null
     @Volatile private var activePortDelegate: WebExtension.PortDelegate? = null
+    @Volatile private var activePortIsBackground: Boolean = false
     @Volatile var onPortReady: (() -> Unit)? = null
     @Volatile var onTuneAck: ((seq: Int, tmsid: Long, via: String, ms: Long) -> Unit)? = null
+    @Volatile var onNoContent: ((seq: Int, cmd: String, reason: String) -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val chunks = HashMap<Int, String>()
     @Volatile private var expectedTotal = -1
@@ -105,14 +108,35 @@ object CBridge {
         Log.i(TAG, "session message delegate attached")
     }
 
+    private fun safeOriginPath(url: String?): String {
+        if (url.isNullOrBlank()) return "(no-url)"
+        return try {
+            val u = android.net.Uri.parse(url)
+            val scheme = u.scheme ?: ""
+            val host = u.host ?: ""
+            val path = u.path ?: ""
+            if (host.isNotEmpty()) "$scheme://$host$path" else "$scheme:$path"
+        } catch (e: Exception) {
+            "(unparseable)"
+        }
+    }
+
     private fun delegate() = object : WebExtension.MessageDelegate {
         override fun onConnect(port: WebExtension.Port) {
+            val envType = port.sender.environmentType
+            val isBg = envType == WebExtension.MessageSender.ENV_TYPE_EXTENSION
+            val envLabel = if (isBg) "bg" else "content($envType)"
+            val where = safeOriginPath(port.sender.url)
+            val connectedAt = SystemClock.elapsedRealtime()
             val portDelegate = object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                     val json = message as? JSONObject ?: return
                     when (json.optString("type")) {
+                        "bg-ready" -> {
+                            Log.i(TAG, "background control port ready")
+                        }
                         "ready" -> {
-                            Log.i(TAG, "control port ready (${json.optString("path")})")
+                            Log.i(TAG, "content script ready (${json.optString("path")})")
                             onPortReady?.invoke()
                         }
                         "tune-ack" -> {
@@ -122,6 +146,13 @@ object CBridge {
                             val ms = json.optLong("ms", 0L)
                             onTuneAck?.invoke(seq, tmsid, via, ms)
                         }
+                        "no-content" -> {
+                            val seq = json.optInt("seq", -1)
+                            val cmd = json.optString("cmd", "")
+                            val reason = json.optString("reason", "unknown")
+                            Log.i(TAG, "no live content script for cmd=$cmd seq=$seq reason=$reason")
+                            onNoContent?.invoke(seq, cmd, reason)
+                        }
                         "paused", "resumed" -> {
                             Log.i(TAG, "video ${json.optString("type")} (elements=${json.optInt("count", 0)})")
                         }
@@ -130,17 +161,23 @@ object CBridge {
                 }
 
                 override fun onDisconnect(port: WebExtension.Port) {
+                    val aliveMs = SystemClock.elapsedRealtime() - connectedAt
                     if (activePort === port) {
                         activePort = null
                         activePortDelegate = null
+                        activePortIsBackground = false
                     }
-                    Log.i(TAG, "control port disconnected")
+                    Log.i(TAG, "control port disconnected env=$envLabel aliveMs=$aliveMs url=$where")
                 }
             }
-            activePort = port
-            activePortDelegate = portDelegate
+            // Prefer the persistent background port over any transient content port.
+            if (isBg || !activePortIsBackground || activePort == null) {
+                activePort = port
+                activePortDelegate = portDelegate
+                activePortIsBackground = isBg
+            }
             port.setDelegate(portDelegate)
-            Log.i(TAG, "control port connected")
+            Log.i(TAG, "control port connected env=$envLabel url=$where")
         }
 
         override fun onMessage(

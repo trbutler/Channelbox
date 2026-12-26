@@ -26,205 +26,185 @@
   var DVR = location.search.indexOf("cbdvr=1") !== -1;
   var HARVEST = location.search.indexOf("cbharvest=1") !== -1;
 
-  // Persistent native messaging port for low-latency in-page SPA tuning and
-  // background <video> pause/resume. Always active on watch.spectrum.net.
-  // Root the port and its listeners on window.__cbControl so SpiderMonkey's
-  // cycle collector cannot reclaim an isolated port <-> listener cycle ~1 s
-  // after page load.
+  // Content-side control handler: receives tune/pause/resume from background.js
+  // over either a runtime extension port or tabs.sendMessage. The native port to
+  // Kotlin lives permanently in background.js so page navigations never kill it.
   var unloading = false;
-  var reconnectAttempts = 0;
-  var reconnectTimer = null;
-  window.addEventListener("pagehide", function () {
-    unloading = true;
-    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-  });
+  var activeTuneCleanup = null;
+  var contentPort = null;
+  window.addEventListener("pagehide", function () { unloading = true; });
+
+  function postBg(msg) {
+    if (contentPort) {
+      try {
+        contentPort.postMessage(msg);
+        return;
+      } catch (e) {
+        contentPort = null;
+      }
+    }
+    try {
+      browser.runtime.sendMessage(msg).catch(function () {});
+    } catch (e) {}
+  }
+
+  function setVideoPaused(paused) {
+    var w = window.wrappedJSObject;
+    var videos = w.document.querySelectorAll("video");
+    var count = 0;
+    for (var i = 0; i < videos.length; i++) {
+      var v = videos[i];
+      try {
+        if (paused) {
+          v.muted = true;
+          v.pause();
+        } else {
+          v.muted = false;
+          var p = v.play();
+          if (p && typeof p.catch === "function") p.catch(function () {});
+        }
+        count++;
+      } catch (e) {}
+    }
+    postBg({ type: paused ? "paused" : "resumed", count: count });
+  }
+
+  function spaTune(tmsid, seq) {
+    if (activeTuneCleanup) {
+      activeTuneCleanup();
+      activeTuneCleanup = null;
+    }
+    var w = window.wrappedJSObject;
+    var idStr = String(tmsid);
+    var prevUrl = location.pathname + location.search + location.hash;
+    var targetUrl = "/livetv?tmsid=" + encodeURIComponent(idStr);
+    var done = false;
+    var t0 = Date.now();
+    var prevResCount = 0;
+    try { prevResCount = performance.getEntriesByType("resource").length; } catch (e) {}
+    var videos = w.document.querySelectorAll("video");
+    var prevSrcs = [];
+    for (var i = 0; i < videos.length; i++) {
+      try { prevSrcs.push(videos[i].currentSrc || videos[i].src || ""); } catch (e) { prevSrcs.push(""); }
+    }
+
+    var listeners = [];
+    var poll = null;
+    var stopTimer = null;
+
+    function cleanup() {
+      if (poll) { clearInterval(poll); poll = null; }
+      if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
+      for (var idx = 0; idx < listeners.length; idx++) {
+        try { listeners[idx][0].removeEventListener(listeners[idx][1], onVideoSignal); } catch (err) {}
+      }
+      listeners = [];
+      activeTuneCleanup = null;
+    }
+
+    function confirm(via) {
+      if (done) return;
+      done = true;
+      cleanup();
+      setVideoPaused(false);
+      postBg({ type: "tune-ack", seq: seq, tmsid: tmsid, via: via, ms: Date.now() - t0 });
+    }
+
+    function onVideoSignal(ev) {
+      confirm("video-" + ev.type);
+    }
+
+    for (var j = 0; j < videos.length; j++) {
+      var evs = ["emptied", "loadstart", "loadedmetadata"];
+      for (var e = 0; e < evs.length; e++) {
+        try {
+          videos[j].addEventListener(evs[e], onVideoSignal, { once: true });
+          listeners.push([videos[j], evs[e]]);
+        } catch (err) {}
+      }
+    }
+
+    poll = setInterval(function () {
+      if (done) return;
+      try {
+        var curVideos = w.document.querySelectorAll("video");
+        for (var k = 0; k < curVideos.length; k++) {
+          var cs = curVideos[k].currentSrc || curVideos[k].src || "";
+          if (cs && cs !== (prevSrcs[k] || "")) {
+            confirm("video-src");
+            return;
+          }
+        }
+        var entries = performance.getEntriesByType("resource");
+        for (var r = prevResCount; r < entries.length; r++) {
+          var name = entries[r].name || "";
+          if (name.indexOf(idStr) !== -1) {
+            confirm("net-tmsid");
+            return;
+          }
+        }
+      } catch (err) {}
+    }, 60);
+
+    // If the SPA did not react within 650 ms, restore the URL so the native
+    // 750 ms fallback loadUri always sees a clean navigation.
+    stopTimer = setTimeout(function () {
+      if (!done) {
+        var curResCount = 0;
+        var curVidCount = 0;
+        try { curResCount = performance.getEntriesByType("resource").length - prevResCount; } catch (err) {}
+        try { curVidCount = w.document.querySelectorAll("video").length; } catch (err) {}
+        try { w.history.replaceState(w.history.state, "", prevUrl); } catch (err) {}
+        postBg({
+          type: "log",
+          msg: "spa timeout seq=" + seq + " tmsid=" + idStr + " videos=" + curVidCount + " newRes=" + curResCount
+        });
+      }
+      cleanup();
+    }, 650);
+
+    activeTuneCleanup = cleanup;
+
+    try {
+      w.history.pushState(w.history.state, "", targetUrl);
+      w.dispatchEvent(new w.PopStateEvent("popstate", cloneInto({ state: w.history.state }, w)));
+    } catch (err) {
+      postBg({ type: "log", msg: "spa pushState error: " + (err && err.message ? err.message : err) });
+    }
+  }
+
+  function handleControlCmd(msg) {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.cmd === "tune" && msg.tmsid) {
+      spaTune(msg.tmsid, msg.seq || 0);
+    } else if (msg.cmd === "pause") {
+      setVideoPaused(true);
+    } else if (msg.cmd === "resume") {
+      setVideoPaused(false);
+    }
+  }
 
   function startControlPort() {
     if (unloading) return;
-    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-    var port;
+    // Always accept one-shot tabs.sendMessage from background.js as fallback.
     try {
-      port = browser.runtime.connectNative("browser");
-    } catch (e) {
-      return;
-    }
-    var connectedAt = Date.now();
-    var activeTuneCleanup = null;
-
-    function setVideoPaused(paused) {
-      var w = window.wrappedJSObject;
-      var videos = w.document.querySelectorAll("video");
-      var count = 0;
-      for (var i = 0; i < videos.length; i++) {
-        var v = videos[i];
-        try {
-          if (paused) {
-            v.muted = true;
-            v.pause();
-          } else {
-            v.muted = false;
-            var p = v.play();
-            if (p && typeof p.catch === "function") p.catch(function () {});
-          }
-          count++;
-        } catch (e) {}
-      }
-      try {
-        port.postMessage({ type: paused ? "paused" : "resumed", count: count });
-      } catch (e) {}
-    }
-
-    function spaTune(tmsid, seq) {
-      if (activeTuneCleanup) {
-        activeTuneCleanup();
-        activeTuneCleanup = null;
-      }
-      var w = window.wrappedJSObject;
-      var idStr = String(tmsid);
-      var prevUrl = location.pathname + location.search + location.hash;
-      var targetUrl = "/livetv?tmsid=" + encodeURIComponent(idStr);
-      var done = false;
-      var t0 = Date.now();
-      var prevResCount = 0;
-      try { prevResCount = performance.getEntriesByType("resource").length; } catch (e) {}
-      var videos = w.document.querySelectorAll("video");
-      var prevSrcs = [];
-      for (var i = 0; i < videos.length; i++) {
-        try { prevSrcs.push(videos[i].currentSrc || videos[i].src || ""); } catch (e) { prevSrcs.push(""); }
-      }
-
-      var listeners = [];
-      var poll = null;
-      var stopTimer = null;
-
-      function cleanup() {
-        if (poll) { clearInterval(poll); poll = null; }
-        if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
-        for (var idx = 0; idx < listeners.length; idx++) {
-          try { listeners[idx][0].removeEventListener(listeners[idx][1], onVideoSignal); } catch (err) {}
-        }
-        listeners = [];
-        activeTuneCleanup = null;
-      }
-
-      function confirm(via) {
-        if (done) return;
-        done = true;
-        cleanup();
-        setVideoPaused(false);
-        try {
-          port.postMessage({ type: "tune-ack", seq: seq, tmsid: tmsid, via: via, ms: Date.now() - t0 });
-        } catch (e) {}
-      }
-
-      function onVideoSignal(ev) {
-        confirm("video-" + ev.type);
-      }
-
-      for (var j = 0; j < videos.length; j++) {
-        var evs = ["emptied", "loadstart", "loadedmetadata"];
-        for (var e = 0; e < evs.length; e++) {
-          try {
-            videos[j].addEventListener(evs[e], onVideoSignal, { once: true });
-            listeners.push([videos[j], evs[e]]);
-          } catch (err) {}
-        }
-      }
-
-      poll = setInterval(function () {
-        if (done) return;
-        try {
-          var curVideos = w.document.querySelectorAll("video");
-          for (var k = 0; k < curVideos.length; k++) {
-            var cs = curVideos[k].currentSrc || curVideos[k].src || "";
-            if (cs && cs !== (prevSrcs[k] || "")) {
-              confirm("video-src");
-              return;
-            }
-          }
-          var entries = performance.getEntriesByType("resource");
-          for (var r = prevResCount; r < entries.length; r++) {
-            var name = entries[r].name || "";
-            if (name.indexOf(idStr) !== -1) {
-              confirm("net-tmsid");
-              return;
-            }
-          }
-        } catch (err) {}
-      }, 60);
-
-      // If the SPA did not react within 650 ms, restore the URL so the native
-      // 750 ms fallback loadUri always sees a clean navigation.
-      stopTimer = setTimeout(function () {
-        if (!done) {
-          var curResCount = 0;
-          var curVidCount = 0;
-          try { curResCount = performance.getEntriesByType("resource").length - prevResCount; } catch (err) {}
-          try { curVidCount = w.document.querySelectorAll("video").length; } catch (err) {}
-          try { w.history.replaceState(w.history.state, "", prevUrl); } catch (err) {}
-          try {
-            port.postMessage({
-              type: "log",
-              msg: "spa timeout seq=" + seq + " tmsid=" + idStr + " videos=" + curVidCount + " newRes=" + curResCount
-            });
-          } catch (err) {}
-        }
-        cleanup();
-      }, 650);
-
-      activeTuneCleanup = cleanup;
-
-      try {
-        w.history.pushState(w.history.state, "", targetUrl);
-        w.dispatchEvent(new w.PopStateEvent("popstate", cloneInto({ state: w.history.state }, w)));
-      } catch (err) {
-        try { port.postMessage({ type: "log", msg: "spa pushState error: " + (err && err.message ? err.message : err) }); } catch (e) {}
-      }
-    }
-
-    function onMessage(msg) {
-      if (!msg || typeof msg !== "object") return;
-      if (msg.cmd === "tune" && msg.tmsid) {
-        spaTune(msg.tmsid, msg.seq || 0);
-      } else if (msg.cmd === "pause") {
-        setVideoPaused(true);
-      } else if (msg.cmd === "resume") {
-        setVideoPaused(false);
-      }
-    }
-
-    function onDisconnect(p) {
-      if (activeTuneCleanup) activeTuneCleanup();
-      if (window.__cbPort === port) {
-        window.__cbPort = null;
-        window.__cbControl = null;
-      }
-      var errMsg = (p && p.error && p.error.message) ? p.error.message
-        : (port && port.error && port.error.message) ? port.error.message : "none";
-      var aliveMs = Date.now() - connectedAt;
-      try {
-        browser.runtime.sendNativeMessage("browser", {
-          type: "log",
-          msg: "control port onDisconnect aliveMs=" + aliveMs + " err=" + errMsg + " unloading=" + unloading
-        }).catch(function () {});
-      } catch (e) {}
-      if (unloading) return;
-      if (aliveMs >= 10000) reconnectAttempts = 0;
-      if (reconnectAttempts < 3) {
-        var delays = [500, 1500, 3000];
-        var wait = delays[reconnectAttempts++];
-        reconnectTimer = setTimeout(startControlPort, wait);
-      }
-    }
-
-    port.onMessage.addListener(onMessage);
-    port.onDisconnect.addListener(onDisconnect);
-    window.__cbPort = port;
-    window.__cbControl = { port: port, onMessage: onMessage, onDisconnect: onDisconnect };
-
-    try {
-      port.postMessage({ type: "ready", path: location.pathname });
+      browser.runtime.onMessage.addListener(function (msg) {
+        handleControlCmd(msg);
+      });
     } catch (e) {}
+
+    try {
+      var p = browser.runtime.connect({ name: "cbcontrol" });
+      contentPort = p;
+      p.onMessage.addListener(handleControlCmd);
+      p.onDisconnect.addListener(function () {
+        if (contentPort === p) contentPort = null;
+        if (window.__cbContentPort === p) window.__cbContentPort = null;
+      });
+      window.__cbContentPort = p;
+    } catch (e) {}
+
+    postBg({ type: "ready", path: location.pathname });
   }
 
   startControlPort();

@@ -56,6 +56,19 @@ object WarmSession {
                 }
             }
         }
+        CBridge.onNoContent = { seq, cmd, reason ->
+            if (cmd == "tune") {
+                mainHandler.post {
+                    val fb = pendingFallback
+                    if (seq == tuneSeq.get() && fb != null) {
+                        Log.i(TAG, "TUNE spa-fast-fallback reason=$reason (seq=$seq)")
+                        mainHandler.removeCallbacks(fb)
+                        pendingFallback = null
+                        fb.run()
+                    }
+                }
+            }
+        }
         CBridge.onPortReady = {
             mainHandler.post {
                 if (!activityVisible) {
@@ -140,11 +153,52 @@ object WarmSession {
                 )
             }
         }
+        s.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean,
+            ) {
+                Log.i(TAG, "NAV loc=${safeOriginPath(url)} gesture=$hasUserGesture")
+            }
+        }
+        s.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                Log.i(TAG, "NAV start ${safeOriginPath(url)}")
+            }
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                Log.i(TAG, "NAV stop ok=$success")
+            }
+        }
+        s.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onCrash(session: GeckoSession) {
+                Log.e(TAG, "CONTENT process crashed")
+            }
+
+            override fun onKill(session: GeckoSession) {
+                Log.e(TAG, "CONTENT process killed")
+            }
+        }
         s.open(runtime(app))
         session = s
         CBridge.attachSession(s)
         if (startTmsid > 0) tune(startTmsid)
         return s
+    }
+
+    private fun safeOriginPath(url: String?): String {
+        if (url.isNullOrBlank()) return "(no-url)"
+        return try {
+            val u = android.net.Uri.parse(url)
+            val scheme = u.scheme ?: ""
+            val host = u.host ?: ""
+            val path = u.path ?: ""
+            if (host.isNotEmpty()) "$scheme://$host$path" else "$scheme:$path"
+        } catch (e: Exception) {
+            "(unparseable)"
+        }
     }
 
     @Synchronized
