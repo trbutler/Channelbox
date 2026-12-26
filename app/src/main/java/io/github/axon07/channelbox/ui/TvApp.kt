@@ -1207,17 +1207,18 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     // Cablebox: the guide window is a fixed two-hour slice and nothing moves it
     // as time passes, so a guide left up (or returned to after hours elsewhere)
     // still shows the slice it was left on -- a 4 p.m. window at 3 a.m. While the
-    // guide is up, check once a minute: if the whole window is in the past and
-    // nobody has pressed anything for five minutes, take the same jump to now
-    // as the ruler clock tap. Active browsing keeps lastInput fresh, so a window
-    // someone deliberately shifted back is never yanked away mid-use.
+    // guide is up, check once a minute: once the left half-hour slot has passed
+    // and nobody has pressed anything for five minutes, advance to now (the same
+    // jump as the ruler clock tap) so "now" stays in the left column. Active
+    // browsing keeps lastInput fresh, so a window someone deliberately shifted
+    // back is never yanked away mid-use.
     LaunchedEffect(mode) {
         if (mode !in GUIDE_MODES) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(60_000)
             if (mode !in GUIDE_MODES) return@LaunchedEffect
             val t = System.currentTimeMillis()
-            if (t < guideStart + GUIDE_SPAN) continue
+            if (t < guideStart + GUIDE_STEP) continue
             if (android.os.SystemClock.uptimeMillis() - lastInput.get() < 300_000) continue
             vm.setGuideStart(t)
             guide.focusTime = t

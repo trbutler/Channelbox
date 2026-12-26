@@ -27,6 +27,7 @@ import io.github.axon07.channelbox.ui.TvViewModel
 class MainActivity : ComponentActivity() {
 
     private val vm: TvViewModel by viewModels()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,22 +99,28 @@ class MainActivity : ComponentActivity() {
                 .toString()
         }
 
-        override fun tune(number: Int) = frontIntent(RemoteAccessibilityService.CMD_NUMBER, number)
+        override fun tune(number: Int) {
+            if (onScreen) vm.remote(RemoteAccessibilityService.CMD_NUMBER, number)
+            else frontIntent(RemoteAccessibilityService.CMD_NUMBER, number)
+        }
 
-        override fun guide() = frontIntent(RemoteAccessibilityService.CMD_GUIDE, 0)
+        override fun guide() {
+            if (onScreen) vm.remote(RemoteAccessibilityService.CMD_GUIDE, 0)
+            else frontIntent(RemoteAccessibilityService.CMD_GUIDE, 0)
+        }
 
         override fun key(key: String): String? {
             when (key) {
                 "channelup" -> { vm.remote(RemoteAccessibilityService.CMD_ZAP, 1); return null }
                 "channeldown" -> { vm.remote(RemoteAccessibilityService.CMD_ZAP, -1); return null }
                 "last" -> { vm.remote(RemoteAccessibilityService.CMD_LAST, 0); return null }
-                "guide" -> { guide(); return null }
+                "guide" -> { mainHandler.post { guide() }; return null }
             }
             val code = KEY_CODES[key] ?: return "unknown key: $key"
             if (!onScreen) return "Cablebox is not on screen"
             var sent = false
             val latch = java.util.concurrent.CountDownLatch(1)
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
+            mainHandler.post {
                 runCatching {
                     dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
                     dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))

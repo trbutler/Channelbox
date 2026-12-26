@@ -78,7 +78,13 @@ fun rememberTimeFormatter(): (Long) -> String {
  * placeholder with the channel's initials only shows when there's no logo or it fails to load.
  */
 @Composable
-fun ChannelLogo(url: String?, name: String, modifier: Modifier = Modifier) {
+fun ChannelLogo(
+    url: String?,
+    name: String,
+    modifier: Modifier = Modifier,
+    decodeWidth: Int = 128,
+    decodeHeight: Int = 72,
+) {
     var failed by remember(url) { mutableStateOf(false) }
     val placeholder = url.isNullOrBlank() || failed
     Box(
@@ -97,13 +103,17 @@ fun ChannelLogo(url: String?, name: String, modifier: Modifier = Modifier) {
                 overflow = TextOverflow.Clip,
             )
         } else {
-            AsyncImage(
-                model = coil.request.ImageRequest.Builder(LocalContext.current)
+            val context = LocalContext.current
+            val request = remember(context, url, decodeWidth, decodeHeight) {
+                coil.request.ImageRequest.Builder(context)
                     .data(url)
                     // Logos render in a small guide cell; decoding the full-size
                     // original (often 512-1000 px) per row wasted CPU and memory.
-                    .size(240, 135)
-                    .build(),
+                    .size(decodeWidth, decodeHeight)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 onError = { failed = true },

@@ -1,8 +1,11 @@
 package io.github.axon07.channelbox.system
 
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import io.github.axon07.channelbox.MainActivity
 import io.github.axon07.channelbox.container
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -10,6 +13,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
@@ -39,6 +43,7 @@ import org.json.JSONObject
  */
 object ControlService {
     const val PORT = 8713
+    private const val TAG = "ControlService"
 
     /** Implemented by MainActivity; commands arrive off the main thread. */
     interface Handler {
@@ -55,6 +60,7 @@ object ControlService {
 
     private var server: ServerSocket? = null
     private val main = Handler(Looper.getMainLooper())
+    private val pairLock = Any()
 
     @Volatile
     private var token: String? = null
@@ -62,7 +68,15 @@ object ControlService {
     @Synchronized
     fun start(context: Context) {
         if (server != null) return
-        val ss = ServerSocket(PORT, 50, InetAddress.getByName("0.0.0.0"))
+        val ss = try {
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), PORT), 50)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "failed to bind control service on port $PORT: ${e.message}")
+            return
+        }
         server = ss
         val app = context.applicationContext
         thread(name = "cb13-control", isDaemon = true) {
@@ -160,14 +174,14 @@ object ControlService {
         // The playlist is served at /fireplace.m3u8, so the player resolves
         // its relative segment names against the root (/fireplace-s000.ts);
         // accept those here too, not just /fireplace/<seg>.
-        if (method == "GET" && (path == "/fireplace.m3u8" || path.startsWith("/fireplace/") ||
+        if ((method == "GET" || method == "HEAD") && (path == "/fireplace.m3u8" || path.startsWith("/fireplace/") ||
                 SEGMENT.matches(path.removePrefix("/")))
         ) {
             if (!from.isLoopbackAddress) {
                 respond("403 Forbidden", """{"ok":false,"error":"fireplace is local to the box"}""")
                 return
             }
-            serveFireplace(context, path, out)
+            serveFireplace(context, path, out, headOnly = method == "HEAD")
             return
         }
 
@@ -176,14 +190,21 @@ object ControlService {
                 respond("403 Forbidden", """{"ok":false,"error":"pairing is local to the box"}""")
                 return
             }
-            val claimed = runBlocking { context.container.settings.controlTokenClaimed() }
-            if (claimed) {
-                respond("403 Forbidden", """{"ok":false,"error":"already paired"}""")
-                return
+            val pairReply = synchronized(pairLock) {
+                val claimed = runBlocking { context.container.settings.controlTokenClaimed() }
+                if (claimed) {
+                    null
+                } else {
+                    val t = token(context)
+                    runBlocking { context.container.settings.claimControlToken() }
+                    JSONObject().put("ok", true).put("token", t).put("port", PORT).toString()
+                }
             }
-            val t = token(context)
-            runBlocking { context.container.settings.claimControlToken() }
-            respond("200 OK", """{"ok":true,"token":"$t","port":$PORT}""")
+            if (pairReply == null) {
+                respond("403 Forbidden", """{"ok":false,"error":"already paired"}""")
+            } else {
+                respond("200 OK", pairReply)
+            }
             return
         }
 
@@ -199,10 +220,12 @@ object ControlService {
             }
             method == "POST" && path == "/v1/tune" -> {
                 val n = runCatching { JSONObject(bodyText()).optInt("number", -1) }.getOrDefault(-1)
-                if (h == null) respond("503 Service Unavailable", """{"ok":false,"error":"app not ready"}""")
-                else if (n < 0) respond("400 Bad Request", """{"ok":false,"error":"no channel number"}""")
+                if (n < 0) respond("400 Bad Request", """{"ok":false,"error":"no channel number"}""")
                 else {
-                    main.post { h.tune(n) }
+                    main.post {
+                        if (h != null) h.tune(n)
+                        else launchMainRemote(context, RemoteAccessibilityService.CMD_NUMBER, n)
+                    }
                     respond("200 OK", """{"ok":true,"accepted":true,"number":$n}""")
                 }
             }
@@ -213,30 +236,39 @@ object ControlService {
                 else {
                     val err = h.key(k)
                     if (err == null) respond("200 OK", """{"ok":true}""")
-                    else respond("400 Bad Request", """{"ok":false,"error":"$err"}""")
+                    else respond("400 Bad Request", JSONObject().put("ok", false).put("error", err).toString())
                 }
             }
             method == "POST" && path == "/v1/guide" -> {
-                if (h == null) respond("503 Service Unavailable", """{"ok":false,"error":"app not ready"}""")
-                else {
-                    main.post { h.guide() }
-                    respond("200 OK", """{"ok":true}""")
+                main.post {
+                    if (h != null) h.guide()
+                    else launchMainRemote(context, RemoteAccessibilityService.CMD_GUIDE, 0)
                 }
+                respond("200 OK", """{"ok":true}""")
             }
             else -> respond("404 Not Found", """{"ok":false,"error":"no such route"}""")
         }
     }
 
-    private val SEGMENT = Regex("""fireplace(-s\d{3})?\.(m3u8|ts)""")
+    private fun launchMainRemote(context: Context, command: String, value: Int) {
+        val intent = Intent(context, MainActivity::class.java)
+            .setAction(RemoteAccessibilityService.ACTION_REMOTE)
+            .putExtra(RemoteAccessibilityService.EXTRA_COMMAND, command)
+            .putExtra(RemoteAccessibilityService.EXTRA_VALUE, value)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        runCatching { context.startActivity(intent) }
+    }
 
-    private fun serveFireplace(context: Context, path: String, out: java.io.OutputStream) {
+    private val SEGMENT = Regex("""fireplace(-s\d{3,5})?\.(m3u8|ts)""")
+
+    private fun serveFireplace(context: Context, path: String, out: java.io.OutputStream, headOnly: Boolean = false) {
         fun respond(status: String, body: String) {
             val bytes = body.toByteArray(Charsets.UTF_8)
             out.write(
                 ("HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\n" +
                     "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray()
             )
-            out.write(bytes)
+            if (!headOnly) out.write(bytes)
             out.flush()
         }
         val name = path.substringAfterLast('/')
@@ -255,12 +287,14 @@ object ControlService {
             ("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${file.length()}\r\n" +
                 "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray()
         )
-        FileInputStream(file).use { src ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val n = src.read(buf)
-                if (n < 0) break
-                out.write(buf, 0, n)
+        if (!headOnly) {
+            FileInputStream(file).use { src ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = src.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                }
             }
         }
         out.flush()

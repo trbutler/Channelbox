@@ -1,8 +1,6 @@
 package io.github.axon07.channelbox.data
 
 import org.xmlpull.v1.XmlPullParser
-import java.util.Calendar
-import java.util.TimeZone
 
 /**
  * Streaming XMLTV reader. Works on guides with hundreds of thousands of programmes
@@ -109,7 +107,8 @@ class XmlTvParser(private val parser: XmlPullParser) {
             // Days from civil date (Howard Hinnant's algorithm), epoch 1970-01-01.
             var y = num(0, 4)
             if (month <= 2) y -= 1
-            val era = Math.floorDiv(y, 400)
+            // API-21-safe floorDiv(y, 400): Math.floorDiv requires Android API 24.
+            val era = (if (y >= 0) y else y - 399) / 400
             val yoe = y - era * 400
             val mp = if (month > 2) month - 3 else month + 9
             val doy = (153 * mp + 2) / 5 + day - 1

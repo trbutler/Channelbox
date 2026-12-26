@@ -36,6 +36,9 @@ class App : Application(), ImageLoaderFactory {
         val network = startup.network
         UserAgent.apply(network.userAgent)
         container = AppContainer(this, settings, network)
+        // CB-13: keep the resident control & local fireplace listener alive for the
+        // lifetime of the process, even if MainActivity is evicted in the background.
+        io.github.axon07.channelbox.system.ControlService.start(this)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         runCatching {
             val code = startup.language

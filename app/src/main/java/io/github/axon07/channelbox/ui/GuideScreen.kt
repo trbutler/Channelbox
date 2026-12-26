@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -215,10 +216,19 @@ private fun GuideScreenContent(
         // unconditional scrollToItem(row - 2) restarted layout on EVERY up/down
         // press, even when the row was already on screen.
         val visible = state.listState.layoutInfo.visibleItemsInfo
-        val first = visible.firstOrNull()?.index ?: 0
-        val last = visible.lastOrNull()?.index ?: 0
-        if (state.row < first + 2 || state.row > last - 2) {
+        if (visible.isEmpty()) {
             state.listState.scrollToItem((state.row - 2).coerceAtLeast(0))
+            return@LaunchedEffect
+        }
+        val first = visible.first().index
+        val last = visible.last().index
+        when {
+            first > 0 && state.row < first + 2 ->
+                state.listState.scrollToItem((state.row - 2).coerceAtLeast(0))
+            state.row > last ->
+                state.listState.scrollToItem((state.row - 2).coerceAtLeast(0))
+            last < channels.lastIndex && state.row > last - 2 ->
+                state.listState.scrollToItem((first + (state.row - (last - 2))).coerceAtMost(channels.lastIndex))
         }
     }
 
@@ -339,11 +349,14 @@ private fun GuideScreenContent(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = m.rowHeight + 24.dp),
         ) {
             itemsIndexed(channels, key = { _, ch -> ch.id }) { index, ch ->
+                val isSelectedRow = index == state.row
                 GuideRow(
                     channel = ch,
                     programs = ch.epgId?.let { programs[it] }.orEmpty(),
-                    rowSelected = index == state.row,
-                    focusTime = state.focusTime,
+                    rowSelected = isSelectedRow,
+                    // focusTime is only read to highlight the focused cell on the selected row;
+                    // keeping unselected rows on a constant sentinel avoids recomposing them on ◀/▶.
+                    focusTime = if (isSelectedRow) state.focusTime else Long.MIN_VALUE,
                     guideStart = guideStart,
                     now = now,
                     playing = ch.id == playingId,
@@ -380,6 +393,8 @@ fun ExternalPreview(
         ChannelLogo(
             channel.logoUrl, channel.name,
             Modifier.size(width = 96.dp, height = 54.dp),
+            decodeWidth = 240,
+            decodeHeight = 135,
         )
         Spacer(Modifier.height(6.dp))
         Text(
@@ -486,7 +501,9 @@ private fun GuideRow(
             val total = maxWidth
             fun x(t: Long): Dp = total * ((t - guideStart).toFloat() / GUIDE_SPAN)
 
-            val visible = programs.filter { it.stop > guideStart && it.start < end }
+            val visible = remember(programs, guideStart) {
+                programs.filter { it.stop > guideStart && it.start < end }
+            }
             if (visible.isEmpty()) {
                 ProgramCell(
                     if (channel.id in LocalRecordingChannels.current) "Recording" else "No information",
