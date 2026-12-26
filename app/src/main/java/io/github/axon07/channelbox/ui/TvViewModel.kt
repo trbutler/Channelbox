@@ -234,6 +234,29 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         if (renumbered) out.sortedBy { it.number } else out
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    private class InlineSurfList(
+        val numbers: IntArray,
+        val tmsids: LongArray,
+        val names: Array<String>,
+    )
+
+    /** CB-18: precomputed Spectrum inline surf list (built off the main thread when allChannels changes). */
+    private val inlineSurfList: StateFlow<InlineSurfList> = allChannels
+        .map { list ->
+            val web = list.mapNotNull { ch ->
+                val p = ExternalChannel.parse(ch.streamUrl) ?: return@mapNotNull null
+                val tms = p.webTmsId ?: return@mapNotNull null
+                Triple(p.number, tms, ch.name)
+            }
+            InlineSurfList(
+                numbers = IntArray(web.size) { web[it].first },
+                tmsids = LongArray(web.size) { web[it].second },
+                names = Array(web.size) { web[it].third },
+            )
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, InlineSurfList(IntArray(0), LongArray(0), emptyArray()))
+
     /** Channels and groups you've hidden, to show again from Settings. */
     data class HiddenItem(val id: String, val label: String, val isGroup: Boolean)
 
@@ -1907,29 +1930,24 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         // is Inline and this channel carries a web (tmsGuideId) tuning id. Falls through
         // to the native app route when the inline player isn't installed.
         val parsed = ExternalChannel.parse(channel.streamUrl)
+        val webTmsId = parsed?.webTmsId
         if (provider == Provider.SPECTRUM && method is TuneMethod.SpectrumChannel &&
             settings.value?.spectrumMode == io.github.axon07.channelbox.data.SpectrumMode.INLINE &&
-            parsed?.webTmsId != null
+            webTmsId != null
         ) {
             // The surf list is every web-tunable channel the provider carries,
-            // never the guide's current filter: a group/favourites filter left
-            // selected in the guide must not shrink what CH up/down and typed
-            // digits can reach while watching (it silently emptied the list).
-            val web = allChannels.value.mapNotNull { ch ->
-                val p = ExternalChannel.parse(ch.streamUrl) ?: return@mapNotNull null
-                val tms = p.webTmsId ?: return@mapNotNull null
-                Triple(p.number, tms, ch.name)
-            }
-            val idx = web.indexOfFirst { it.second == parsed.webTmsId }.coerceAtLeast(0)
+            // precomputed off the main thread from allChannels.
+            val surf = inlineSurfList.value
+            val idx = surf.tmsids.indexOf(webTmsId).coerceAtLeast(0)
             val intent = android.content.Intent("io.github.trbutler.cablebox.INLINE_TUNE").apply {
                 component = android.content.ComponentName(
                     "io.github.trbutler.cablebox.inline",
                     "io.github.trbutler.cablebox.inline.InlinePlayerActivity"
                 )
-                putExtra("tmsid", parsed.webTmsId)
-                putExtra("numbers", web.map { it.first }.toIntArray())
-                putExtra("tmsids", web.map { it.second }.toLongArray())
-                putExtra("names", web.map { it.third }.toTypedArray())
+                putExtra("tmsid", webTmsId)
+                putExtra("numbers", surf.numbers)
+                putExtra("tmsids", surf.tmsids)
+                putExtra("names", surf.names)
                 putExtra("index", idx)
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -2277,7 +2295,13 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     fun setProvider(provider: Provider) = viewModelScope.launch { c.settings.setProvider(provider) }
 
     fun setSpectrumMode(mode: io.github.axon07.channelbox.data.SpectrumMode) =
-        viewModelScope.launch { c.settings.setSpectrumMode(mode) }
+        viewModelScope.launch {
+            c.settings.setSpectrumMode(mode)
+            if (mode == io.github.axon07.channelbox.data.SpectrumMode.INLINE && provider() == Provider.SPECTRUM) {
+                val tmsid = ExternalChannel.parse(_current.value?.streamUrl)?.webTmsId
+                io.github.axon07.channelbox.MainActivity.prewarmInline(getApplication(), tmsid)
+            }
+        }
     fun remoteHandlerOn(): Boolean = RemoteAccessibilityService.isEnabled(getApplication())
     fun openRemoteHandlerSettings() = RemoteAccessibilityService.openSettings(getApplication())
 

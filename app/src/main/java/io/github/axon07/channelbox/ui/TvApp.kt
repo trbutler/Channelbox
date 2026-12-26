@@ -1163,7 +1163,13 @@ private fun TvAppContent(vm: TvViewModel, settings: AppSettings) {
     }
     LaunchedEffect(digits) {
         if (digits.isNotEmpty()) {
-            delay(2_000)
+            val num = digits.toIntOrNull()
+            val exactMatch = num != null && allChannels.any { it.number == num }
+            val hasLonger = allChannels.any { ch ->
+                val s = ch.number.toString()
+                s.length > digits.length && s.startsWith(digits)
+            }
+            delay(if (exactMatch && !hasLonger) 250 else 1_500)
             commitDigits()
         }
     }

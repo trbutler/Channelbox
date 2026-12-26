@@ -1,6 +1,8 @@
 package io.github.trbutler.cablebox.inline
 
 import android.app.Application
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
@@ -36,10 +38,37 @@ object CBridge {
     @Volatile private var installed = false
     @Volatile private var extension: WebExtension? = null
     @Volatile private var appRef: Application? = null
+    @Volatile private var activePort: WebExtension.Port? = null
+    @Volatile var onPortReady: (() -> Unit)? = null
+    @Volatile var onTuneAck: ((seq: Int, tmsid: Long, via: String, ms: Long) -> Unit)? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val chunks = HashMap<Int, String>()
     @Volatile private var expectedTotal = -1
     private val lineupChunks = HashMap<Int, String>()
     @Volatile private var lineupTotal = -1
+
+    fun hasLivePort(): Boolean = activePort != null
+
+    fun spaTune(tmsid: Long, seq: Int): Boolean =
+        sendCommand(JSONObject().put("cmd", "tune").put("tmsid", tmsid).put("seq", seq))
+
+    fun pauseVideo(): Boolean = sendCommand(JSONObject().put("cmd", "pause"))
+
+    fun resumeVideo(): Boolean = sendCommand(JSONObject().put("cmd", "resume"))
+
+    private fun sendCommand(cmd: JSONObject): Boolean {
+        val port = activePort ?: return false
+        val run = Runnable {
+            try {
+                port.postMessage(cmd)
+            } catch (e: Exception) {
+                Log.w(TAG, "postMessage failed: ${e.message}")
+                if (activePort === port) activePort = null
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) run.run() else mainHandler.post(run)
+        return true
+    }
 
     fun install(app: Application, runtime: GeckoRuntime) {
         appRef = app
@@ -76,6 +105,38 @@ object CBridge {
     }
 
     private fun delegate() = object : WebExtension.MessageDelegate {
+        override fun onConnect(port: WebExtension.Port) {
+            activePort = port
+            port.setDelegate(object : WebExtension.PortDelegate {
+                override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                    val json = message as? JSONObject ?: return
+                    when (json.optString("type")) {
+                        "ready" -> {
+                            Log.i(TAG, "control port ready (${json.optString("path")})")
+                            onPortReady?.invoke()
+                        }
+                        "tune-ack" -> {
+                            val seq = json.optInt("seq", -1)
+                            val tmsid = json.optLong("tmsid", 0L)
+                            val via = json.optString("via", "spa")
+                            val ms = json.optLong("ms", 0L)
+                            onTuneAck?.invoke(seq, tmsid, via, ms)
+                        }
+                        "paused", "resumed" -> {
+                            Log.i(TAG, "video ${json.optString("type")} (elements=${json.optInt("count", 0)})")
+                        }
+                        "log" -> Log.i(TAG, "page: ${json.optString("msg").take(300)}")
+                    }
+                }
+
+                override fun onDisconnect(port: WebExtension.Port) {
+                    if (activePort === port) activePort = null
+                    Log.i(TAG, "control port disconnected")
+                }
+            })
+            Log.i(TAG, "control port connected")
+        }
+
         override fun onMessage(
             nativeApp: String,
             message: Any,

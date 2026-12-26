@@ -16,7 +16,17 @@ class BootReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (context.container.settings.current().startOnBoot) {
+                val settings = context.container.settings
+                val s = settings.current()
+                if (s.provider == io.github.axon07.channelbox.data.Provider.SPECTRUM &&
+                    s.spectrumMode == io.github.axon07.channelbox.data.SpectrumMode.INLINE
+                ) {
+                    val lastTmsId = runCatching {
+                        io.github.axon07.channelbox.data.ExternalChannel.parse(settings.lastChannel()?.streamUrl)?.webTmsId
+                    }.getOrNull()
+                    io.github.axon07.channelbox.MainActivity.prewarmInline(context.applicationContext, lastTmsId)
+                }
+                if (s.startOnBoot) {
                     // The stock launcher starts at the same time and can cover us: keep trying for ~25 s.
                     SetTopBox.bringToFront(context, listOf(3_000L, 4_000L, 6_000L, 12_000L))
                 }

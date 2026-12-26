@@ -37,12 +37,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.axon07.channelbox.data.ChannelEntity
 import io.github.axon07.channelbox.data.ProgramEntity
 import io.github.axon07.channelbox.data.TvRepository.Companion.HOUR
+import kotlin.math.roundToInt
 
 // Layout of the guide on a 960x540 dp TV screen. The live preview sits in the top-right corner.
 /** Guide sizes: compact on phones (landscape height under 480 dp), roomier on TVs. */
@@ -497,27 +501,29 @@ private fun GuideRow(
             }
             Spacer(Modifier.width(10.dp))
         }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-            val total = maxWidth
-            fun x(t: Long): Dp = total * ((t - guideStart).toFloat() / GUIDE_SPAN)
-
-            val visible = remember(programs, guideStart) {
-                programs.filter { it.stop > guideStart && it.start < end }
-            }
-            if (visible.isEmpty()) {
-                ProgramCell(
-                    if (channel.id in LocalRecordingChannels.current) "Recording" else "No information",
-                    Modifier.fillMaxSize().tap(onLongClick = { onMenu(null) }, onClick = onTune),
-                    selected = rowSelected,
-                    // Shade the elapsed part like a live programme so the "now" line runs through every row.
-                    progress = if (now in guideStart until end) {
-                        ((now - guideStart).toFloat() / (end - guideStart).coerceAtLeast(1)).coerceIn(0f, 1f)
-                    } else 0f,
-                    live = now in guideStart until end,
-                    recording = channel.id in LocalRecordingChannels.current,
-                    catchup = false,
-                )
-            } else {
+        val visible = remember(programs, guideStart) {
+            programs.filter { it.stop > guideStart && it.start < end }
+        }
+        if (visible.isEmpty()) {
+            ProgramCell(
+                if (channel.id in LocalRecordingChannels.current) "Recording" else "No information",
+                Modifier.weight(1f).fillMaxHeight().tap(onLongClick = { onMenu(null) }, onClick = onTune),
+                selected = rowSelected,
+                // Shade the elapsed part like a live programme so the "now" line runs through every row.
+                progress = if (now in guideStart until end) {
+                    ((now - guideStart).toFloat() / (end - guideStart).coerceAtLeast(1)).coerceIn(0f, 1f)
+                } else 0f,
+                live = now in guideStart until end,
+                recording = channel.id in LocalRecordingChannels.current,
+                catchup = false,
+            )
+        } else {
+            ProgramTimeline(
+                programs = visible,
+                guideStart = guideStart,
+                end = end,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            ) {
                 for (p in visible) {
                     val s = maxOf(p.start, guideStart)
                     val e = minOf(p.stop, end)
@@ -526,17 +532,49 @@ private fun GuideRow(
                         progress = if (p.start <= now && now < p.stop) {
                             ((now - s).toFloat() / (e - s).coerceAtLeast(1)).coerceIn(0f, 1f)
                         } else 0f,
-                        modifier = Modifier
-                            .offset(x = x(s))
-                            .width(x(e) - x(s))
-                            .fillMaxHeight()
-                            .tap(onLongClick = { onMenu(p) }, onClick = { onProgram(p) }),
+                        modifier = Modifier.tap(onLongClick = { onMenu(p) }, onClick = { onProgram(p) }),
                         selected = rowSelected && p.start <= focusTime && focusTime < p.stop,
                         live = p.start <= now && now < p.stop,
                         recording = TvViewModel.recordingKey(channel.id, p.start) in recordingKeys,
                         catchup = p.stop <= now && canCatchUp(p),
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Places a row's visible programme cells along the 2-hour guide window in a single
+ * layout pass — replacing BoxWithConstraints (SubcomposeLayout) inside LazyColumn rows.
+ */
+@Composable
+private fun ProgramTimeline(
+    programs: List<ProgramEntity>,
+    guideStart: Long,
+    end: Long,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val totalWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+        val height = if (constraints.hasBoundedHeight) constraints.maxHeight else 0
+        val span = GUIDE_SPAN.toFloat()
+        val count = minOf(measurables.size, programs.size)
+        val xs = IntArray(count)
+        val placeables = ArrayList<Placeable>(count)
+        for (i in 0 until count) {
+            val p = programs[i]
+            val s = maxOf(p.start, guideStart)
+            val e = minOf(p.stop, end)
+            val startX = (((s - guideStart).toFloat() / span) * totalWidth).roundToInt().coerceIn(0, totalWidth)
+            val endX = (((e - guideStart).toFloat() / span) * totalWidth).roundToInt().coerceIn(startX, totalWidth)
+            xs[i] = startX
+            placeables += measurables[i].measure(Constraints.fixed(endX - startX, height))
+        }
+        layout(totalWidth, height) {
+            for (i in 0 until placeables.size) {
+                placeables[i].placeRelative(xs[i], 0)
             }
         }
     }

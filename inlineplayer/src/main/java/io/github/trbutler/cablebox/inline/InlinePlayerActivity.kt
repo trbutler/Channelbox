@@ -44,6 +44,9 @@ class InlinePlayerActivity : Activity() {
         private const val DESKTOP_UA =
             "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
         private const val SPECTRUM_HOST = "watch.spectrum.net"
+        private const val SURF_DEBOUNCE_MS = 250L
+        private const val DIGIT_COMMIT_FAST_MS = 150L
+        private const val DIGIT_COMMIT_SLOW_MS = 1200L
         val FLASH_TOKEN = Object()
 
     }
@@ -59,6 +62,7 @@ class InlinePlayerActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val digitBuffer = StringBuilder()
     private var digitTimeout: Runnable? = null
+    private var pendingSurf: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,24 +83,43 @@ class InlinePlayerActivity : Activity() {
         setContentView(root)
 
         readSurfList(intent)
+        val start = intent.getLongExtra(EXTRA_TMSID, 0L)
+        WarmSession.onActivityVisible(true)
         // Borrow the warm session (created by WarmService); never closed here.
         try {
-            startService(Intent(this, WarmService::class.java))
+            startService(Intent(this, WarmService::class.java).apply {
+                if (start > 0) putExtra(EXTRA_TMSID, start)
+            })
         } catch (e: Exception) { /* warm service is an optimization */ }
-        val s = WarmSession.ensure(application, intent.getLongExtra(EXTRA_TMSID, 0L))
+        val s = WarmSession.ensure(application, start)
         session = s
         geckoView = view
         view.setSession(s)
-        val start = intent.getLongExtra(EXTRA_TMSID, 0L)
         if (start > 0) tuneTo(tmsid = start)
         if (intent.action == ACTION_HARVEST) WarmSession.harvest()
         if (intent.action == ACTION_DVR) WarmSession.dvrProbe()
     }
 
+    override fun onStart() {
+        super.onStart()
+        WarmSession.onActivityVisible(true)
+    }
+
+    override fun onStop() {
+        cancelPendingSurf()
+        digitTimeout?.let { handler.removeCallbacks(it) }
+        digitTimeout = null
+        digitBuffer.setLength(0)
+        WarmSession.onActivityVisible(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        cancelPendingSurf()
         readSurfList(intent)
+        WarmSession.onActivityVisible(true)
         val target = intent.getLongExtra(EXTRA_TMSID, 0L)
         if (target > 0) tuneTo(tmsid = target)
         if (intent.action == ACTION_HARVEST) WarmSession.harvest()
@@ -110,7 +133,13 @@ class InlinePlayerActivity : Activity() {
         index = intent.getIntExtra(EXTRA_INDEX, 0).coerceIn(0, maxOf(0, tmsids.size - 1))
     }
 
+    private fun cancelPendingSurf() {
+        pendingSurf?.let { handler.removeCallbacks(it) }
+        pendingSurf = null
+    }
+
     private fun tuneTo(tmsid: Long) {
+        cancelPendingSurf()
         WarmSession.tune(tmsid)
         val i = tmsids.indexOf(tmsid)
         if (i >= 0) {
@@ -121,8 +150,21 @@ class InlinePlayerActivity : Activity() {
 
     private fun surf(delta: Int) {
         if (tmsids.isEmpty()) return
+        digitTimeout?.let { handler.removeCallbacks(it) }
+        digitTimeout = null
+        digitBuffer.setLength(0)
         index = ((index + delta) % tmsids.size + tmsids.size) % tmsids.size
-        tuneTo(tmsids[index])
+        // Update OSD immediately, debounce the actual tune so rapid CH+/CH- bursts
+        // only tune the channel the viewer stops on.
+        flashStatus("${numbers.getOrNull(index) ?: ""} ${names.getOrNull(index) ?: ""}".trim())
+        cancelPendingSurf()
+        val target = tmsids[index]
+        val task = Runnable {
+            pendingSurf = null
+            WarmSession.tune(target)
+        }
+        pendingSurf = task
+        handler.postDelayed(task, SURF_DEBOUNCE_MS)
     }
 
     private fun flashStatus(text: String) {
@@ -133,10 +175,13 @@ class InlinePlayerActivity : Activity() {
     }
 
     private fun pushDigit(d: Int) {
+        cancelPendingSurf()
         digitBuffer.append(d)
-        flashStatus(digitBuffer.toString())
+        val prefix = digitBuffer.toString()
+        flashStatus(prefix)
         digitTimeout?.let { handler.removeCallbacks(it) }
         val commit = Runnable {
+            digitTimeout = null
             val num = digitBuffer.toString().toIntOrNull()
             digitBuffer.setLength(0)
             if (num != null) {
@@ -145,7 +190,13 @@ class InlinePlayerActivity : Activity() {
             }
         }
         digitTimeout = commit
-        handler.postDelayed(commit, 1200)
+        val num = prefix.toIntOrNull()
+        val exactMatch = num != null && numbers.indexOf(num) >= 0
+        val hasLonger = numbers.any { n ->
+            val s = n.toString()
+            s.length > prefix.length && s.startsWith(prefix)
+        }
+        handler.postDelayed(commit, if (exactMatch && !hasLonger) DIGIT_COMMIT_FAST_MS else DIGIT_COMMIT_SLOW_MS)
     }
 
     // The harness gets input FIRST: GeckoView consumes digit keys as web content
@@ -203,6 +254,10 @@ class InlinePlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        cancelPendingSurf()
+        digitTimeout?.let { handler.removeCallbacks(it) }
+        digitTimeout = null
+        handler.removeCallbacksAndMessages(FLASH_TOKEN)
         // The session belongs to WarmSession: detach the view, keep the page alive.
         try { geckoView?.releaseSession() } catch (e: Exception) { /* not attached */ }
         geckoView = null

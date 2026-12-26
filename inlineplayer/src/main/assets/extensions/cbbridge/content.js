@@ -22,9 +22,160 @@
  */
 (function () {
   if (window.__cbBridgeStarted) return;
-  var DVR = location.search.indexOf("cbdvr=1") !== -1;
-  if (!DVR && location.search.indexOf("cbharvest=1") === -1) return;
   window.__cbBridgeStarted = true;
+  var DVR = location.search.indexOf("cbdvr=1") !== -1;
+  var HARVEST = location.search.indexOf("cbharvest=1") !== -1;
+
+  // Persistent native messaging port for low-latency in-page SPA tuning and
+  // background <video> pause/resume. Always active on watch.spectrum.net.
+  function startControlPort() {
+    var port;
+    try {
+      port = browser.runtime.connectNative("browser");
+    } catch (e) {
+      return;
+    }
+    var activeTuneCleanup = null;
+
+    function setVideoPaused(paused) {
+      var w = window.wrappedJSObject;
+      var videos = w.document.querySelectorAll("video");
+      var count = 0;
+      for (var i = 0; i < videos.length; i++) {
+        var v = videos[i];
+        try {
+          if (paused) {
+            v.muted = true;
+            v.pause();
+          } else {
+            v.muted = false;
+            var p = v.play();
+            if (p && typeof p.catch === "function") p.catch(function () {});
+          }
+          count++;
+        } catch (e) {}
+      }
+      try {
+        port.postMessage({ type: paused ? "paused" : "resumed", count: count });
+      } catch (e) {}
+    }
+
+    function spaTune(tmsid, seq) {
+      if (activeTuneCleanup) {
+        activeTuneCleanup();
+        activeTuneCleanup = null;
+      }
+      var w = window.wrappedJSObject;
+      var idStr = String(tmsid);
+      var prevUrl = location.pathname + location.search + location.hash;
+      var targetUrl = "/livetv?tmsid=" + encodeURIComponent(idStr);
+      var done = false;
+      var t0 = Date.now();
+      var prevResCount = 0;
+      try { prevResCount = performance.getEntriesByType("resource").length; } catch (e) {}
+      var videos = w.document.querySelectorAll("video");
+      var prevSrcs = [];
+      for (var i = 0; i < videos.length; i++) {
+        try { prevSrcs.push(videos[i].currentSrc || videos[i].src || ""); } catch (e) { prevSrcs.push(""); }
+      }
+
+      var listeners = [];
+      var poll = null;
+      var stopTimer = null;
+
+      function cleanup() {
+        if (poll) { clearInterval(poll); poll = null; }
+        if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
+        for (var idx = 0; idx < listeners.length; idx++) {
+          try { listeners[idx][0].removeEventListener(listeners[idx][1], onVideoSignal); } catch (err) {}
+        }
+        listeners = [];
+        activeTuneCleanup = null;
+      }
+
+      function confirm(via) {
+        if (done) return;
+        done = true;
+        cleanup();
+        setVideoPaused(false);
+        try {
+          port.postMessage({ type: "tune-ack", seq: seq, tmsid: tmsid, via: via, ms: Date.now() - t0 });
+        } catch (e) {}
+      }
+
+      function onVideoSignal(ev) {
+        confirm("video-" + ev.type);
+      }
+
+      for (var j = 0; j < videos.length; j++) {
+        var evs = ["emptied", "loadstart", "loadedmetadata"];
+        for (var e = 0; e < evs.length; e++) {
+          try {
+            videos[j].addEventListener(evs[e], onVideoSignal, { once: true });
+            listeners.push([videos[j], evs[e]]);
+          } catch (err) {}
+        }
+      }
+
+      poll = setInterval(function () {
+        if (done) return;
+        try {
+          var curVideos = w.document.querySelectorAll("video");
+          for (var k = 0; k < curVideos.length; k++) {
+            var cs = curVideos[k].currentSrc || curVideos[k].src || "";
+            if (cs && cs !== (prevSrcs[k] || "")) {
+              confirm("video-src");
+              return;
+            }
+          }
+          var entries = performance.getEntriesByType("resource");
+          for (var r = prevResCount; r < entries.length; r++) {
+            var name = entries[r].name || "";
+            if (name.indexOf(idStr) !== -1) {
+              confirm("net-tmsid");
+              return;
+            }
+          }
+        } catch (err) {}
+      }, 60);
+
+      // If the SPA did not react within 650 ms, restore the URL so the native
+      // 750 ms fallback loadUri always sees a clean navigation.
+      stopTimer = setTimeout(function () {
+        if (!done) {
+          try { w.history.replaceState(w.history.state, "", prevUrl); } catch (err) {}
+        }
+        cleanup();
+      }, 650);
+
+      activeTuneCleanup = cleanup;
+
+      try {
+        w.history.pushState(w.history.state, "", targetUrl);
+        w.dispatchEvent(new w.PopStateEvent("popstate", cloneInto({ state: w.history.state }, w)));
+      } catch (err) {
+        try { port.postMessage({ type: "log", msg: "spa pushState error: " + (err && err.message ? err.message : err) }); } catch (e) {}
+      }
+    }
+
+    port.onMessage.addListener(function (msg) {
+      if (!msg || typeof msg !== "object") return;
+      if (msg.cmd === "tune" && msg.tmsid) {
+        spaTune(msg.tmsid, msg.seq || 0);
+      } else if (msg.cmd === "pause") {
+        setVideoPaused(true);
+      } else if (msg.cmd === "resume") {
+        setVideoPaused(false);
+      }
+    });
+
+    try {
+      port.postMessage({ type: "ready", path: location.pathname });
+    } catch (e) {}
+  }
+
+  startControlPort();
+  if (!DVR && !HARVEST) return;
   console.log("CBridge: content script injected, " + (DVR ? "dvr probe" : "harvest") + " mode");
 
   var PATH = "/ipvs/api/smarttv/nmdepgs/v1/guide/channels";
