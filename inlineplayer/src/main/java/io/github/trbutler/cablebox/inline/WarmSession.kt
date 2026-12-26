@@ -27,7 +27,8 @@ object WarmSession {
     const val SPECTRUM_HOST = "watch.spectrum.net"
     private const val DESKTOP_UA =
         "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
-    private const val SPA_FALLBACK_MS = 750L
+    private const val SPA_START_FALLBACK_MS = 750L
+    private const val SPA_PLAY_FALLBACK_MS = 4_500L
     private const val PREWARM_PAUSE_DELAY_MS = 3_000L
 
     @Volatile private var runtime: GeckoRuntime? = null
@@ -38,6 +39,7 @@ object WarmSession {
     @Volatile var loaded: Boolean = false
         private set
     @Volatile private var activityVisible: Boolean = false
+    @Volatile private var pausedInBackground: Boolean = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tuneSeq = AtomicInteger(0)
@@ -46,13 +48,34 @@ object WarmSession {
     private var pendingPrewarmPause: Runnable? = null
 
     init {
-        CBridge.onTuneAck = { seq, tmsid, via, ms ->
+        CBridge.onTuneStarted = { seq, tmsid, ms ->
+            mainHandler.post {
+                val fb = pendingFallback
+                if (seq == tuneSeq.get() && ackedSeq.get() != seq && fb != null) {
+                    mainHandler.removeCallbacks(fb)
+                    mainHandler.postDelayed(fb, SPA_PLAY_FALLBACK_MS)
+                    Log.i(TAG, "TUNE spa-started tmsid=$tmsid in ${ms}ms (seq=$seq)")
+                }
+            }
+        }
+        CBridge.onTuneAck = { seq, tmsid, via, ms, width, height ->
             mainHandler.post {
                 if (seq == tuneSeq.get()) {
                     ackedSeq.set(seq)
-                    pendingFallback?.let { mainHandler.removeCallbacks(it) }
-                    pendingFallback = null
-                    Log.i(TAG, "TUNE spa-ok tmsid=$tmsid via=$via in ${ms}ms")
+                    cancelFallback()
+                    val dim = if (width > 0 && height > 0) " ${width}x${height}" else ""
+                    Log.i(TAG, "TUNE spa-ok tmsid=$tmsid via=$via$dim in ${ms}ms")
+                    if (!activityVisible) pauseVideoIfBackground()
+                }
+            }
+        }
+        CBridge.onTuneFail = { seq, tmsid, reason, ms ->
+            mainHandler.post {
+                val fb = pendingFallback
+                if (seq == tuneSeq.get() && ackedSeq.get() != seq && fb != null) {
+                    Log.i(TAG, "TUNE spa-fail tmsid=$tmsid reason=$reason in ${ms}ms -> loadUri (seq=$seq)")
+                    cancelFallback()
+                    fb.run()
                 }
             }
         }
@@ -62,8 +85,7 @@ object WarmSession {
                     val fb = pendingFallback
                     if (seq == tuneSeq.get() && fb != null) {
                         Log.i(TAG, "TUNE spa-fast-fallback reason=$reason (seq=$seq)")
-                        mainHandler.removeCallbacks(fb)
-                        pendingFallback = null
+                        cancelFallback()
                         fb.run()
                     }
                 }
@@ -76,7 +98,7 @@ object WarmSession {
                     // pause <video> so the session stays warm without burning decode.
                     scheduleBackgroundPause(PREWARM_PAUSE_DELAY_MS)
                 } else {
-                    CBridge.resumeVideo()
+                    resumeVideoIfPaused()
                 }
             }
         }
@@ -92,11 +114,24 @@ object WarmSession {
         pendingPrewarmPause = null
     }
 
+    private fun pauseVideoIfBackground() {
+        if (!activityVisible && !pausedInBackground && CBridge.pauseVideo()) {
+            pausedInBackground = true
+        }
+    }
+
+    private fun resumeVideoIfPaused() {
+        if (pausedInBackground) {
+            pausedInBackground = false
+            CBridge.resumeVideo()
+        }
+    }
+
     private fun scheduleBackgroundPause(delayMs: Long) {
         cancelBackgroundPause()
         val task = Runnable {
             pendingPrewarmPause = null
-            if (!activityVisible) CBridge.pauseVideo()
+            pauseVideoIfBackground()
         }
         pendingPrewarmPause = task
         mainHandler.postDelayed(task, delayMs)
@@ -107,10 +142,10 @@ object WarmSession {
         mainHandler.post {
             if (visible) {
                 cancelBackgroundPause()
-                CBridge.resumeVideo()
+                resumeVideoIfPaused()
             } else {
                 // Keep the GeckoSession + Spectrum SPA warm, just stop decoding video.
-                CBridge.pauseVideo()
+                pauseVideoIfBackground()
             }
         }
     }
@@ -160,12 +195,12 @@ object WarmSession {
                 perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
                 hasUserGesture: Boolean,
             ) {
-                Log.i(TAG, "NAV loc=${safeOriginPath(url)} gesture=$hasUserGesture")
+                Log.i(TAG, "NAV loc=${CBridge.safeOriginPath(url)} gesture=$hasUserGesture")
             }
         }
         s.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
-                Log.i(TAG, "NAV start ${safeOriginPath(url)}")
+                Log.i(TAG, "NAV start ${CBridge.safeOriginPath(url)}")
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
@@ -188,29 +223,17 @@ object WarmSession {
         return s
     }
 
-    private fun safeOriginPath(url: String?): String {
-        if (url.isNullOrBlank()) return "(no-url)"
-        return try {
-            val u = android.net.Uri.parse(url)
-            val scheme = u.scheme ?: ""
-            val host = u.host ?: ""
-            val path = u.path ?: ""
-            if (host.isNotEmpty()) "$scheme://$host$path" else "$scheme:$path"
-        } catch (e: Exception) {
-            "(unparseable)"
-        }
-    }
-
     @Synchronized
     fun tune(tmsid: Long) {
         val s = session ?: return
         if (tmsid == currentTmsid && loaded) {
             Log.i(TAG, "TUNE skip (already on $tmsid)")
-            if (activityVisible) CBridge.resumeVideo()
+            if (activityVisible) mainHandler.post { resumeVideoIfPaused() }
             return
         }
         val url = "https://$SPECTRUM_HOST/livetv?tmsid=$tmsid"
         val seq = tuneSeq.incrementAndGet()
+        pausedInBackground = false
         mainHandler.post { cancelFallback() }
         if (loaded && CBridge.hasLivePort() && CBridge.spaTune(tmsid, seq)) {
             Log.i(TAG, "TUNE spa-try $url (seq=$seq)")
@@ -226,7 +249,7 @@ object WarmSession {
                 cancelFallback()
                 if (tuneSeq.get() == seq && ackedSeq.get() != seq) {
                     pendingFallback = fallback
-                    mainHandler.postDelayed(fallback, SPA_FALLBACK_MS)
+                    mainHandler.postDelayed(fallback, SPA_START_FALLBACK_MS)
                 }
             }
             return

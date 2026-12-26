@@ -43,7 +43,9 @@ object CBridge {
     @Volatile private var activePortDelegate: WebExtension.PortDelegate? = null
     @Volatile private var activePortIsBackground: Boolean = false
     @Volatile var onPortReady: (() -> Unit)? = null
-    @Volatile var onTuneAck: ((seq: Int, tmsid: Long, via: String, ms: Long) -> Unit)? = null
+    @Volatile var onTuneStarted: ((seq: Int, tmsid: Long, ms: Long) -> Unit)? = null
+    @Volatile var onTuneAck: ((seq: Int, tmsid: Long, via: String, ms: Long, width: Int, height: Int) -> Unit)? = null
+    @Volatile var onTuneFail: ((seq: Int, tmsid: Long, reason: String, ms: Long) -> Unit)? = null
     @Volatile var onNoContent: ((seq: Int, cmd: String, reason: String) -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val chunks = HashMap<Int, String>()
@@ -108,7 +110,7 @@ object CBridge {
         Log.i(TAG, "session message delegate attached")
     }
 
-    private fun safeOriginPath(url: String?): String {
+    internal fun safeOriginPath(url: String?): String {
         if (url.isNullOrBlank()) return "(no-url)"
         return try {
             val u = android.net.Uri.parse(url)
@@ -139,12 +141,27 @@ object CBridge {
                             Log.i(TAG, "content script ready (${json.optString("path")})")
                             onPortReady?.invoke()
                         }
+                        "tune-started" -> {
+                            val seq = json.optInt("seq", -1)
+                            val tmsid = json.optLong("tmsid", 0L)
+                            val ms = json.optLong("ms", 0L)
+                            onTuneStarted?.invoke(seq, tmsid, ms)
+                        }
                         "tune-ack" -> {
                             val seq = json.optInt("seq", -1)
                             val tmsid = json.optLong("tmsid", 0L)
                             val via = json.optString("via", "spa")
                             val ms = json.optLong("ms", 0L)
-                            onTuneAck?.invoke(seq, tmsid, via, ms)
+                            val width = json.optInt("w", 0)
+                            val height = json.optInt("h", 0)
+                            onTuneAck?.invoke(seq, tmsid, via, ms, width, height)
+                        }
+                        "tune-fail" -> {
+                            val seq = json.optInt("seq", -1)
+                            val tmsid = json.optLong("tmsid", 0L)
+                            val reason = json.optString("reason", "unknown")
+                            val ms = json.optLong("ms", 0L)
+                            onTuneFail?.invoke(seq, tmsid, reason, ms)
                         }
                         "no-content" -> {
                             val seq = json.optInt("seq", -1)

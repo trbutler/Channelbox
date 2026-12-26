@@ -31,6 +31,8 @@
   // Kotlin lives permanently in background.js so page navigations never kill it.
   var unloading = false;
   var activeTuneCleanup = null;
+  var activeTuneId = 0;
+  var pausedByNative = false;
   var contentPort = null;
   window.addEventListener("pagehide", function () { unloading = true; });
 
@@ -48,7 +50,36 @@
     } catch (e) {}
   }
 
+  function exportFn(fn, w) {
+    return typeof exportFunction === "function" ? exportFunction(fn, w) : fn;
+  }
+
+  function fromPagePromise(w, p) {
+    return new Promise(function (resolve, reject) {
+      if (!p || typeof p.then !== "function") {
+        resolve(p);
+        return;
+      }
+      try {
+        p.then(
+          exportFn(function (val) { resolve(val); }, w),
+          exportFn(function (err) { reject(err); }, w)
+        );
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
+  function errStr(e) {
+    if (!e) return "unknown";
+    if (typeof e === "string") return e.slice(0, 120);
+    var msg = e.errorCode || e.errorMessage || e.message || e.cause || String(e);
+    return String(msg).slice(0, 120);
+  }
+
   function setVideoPaused(paused) {
+    pausedByNative = !!paused;
     var w = window.wrappedJSObject;
     var videos = w.document.querySelectorAll("video");
     var count = 0;
@@ -69,108 +100,347 @@
     postBg({ type: paused ? "paused" : "resumed", count: count });
   }
 
+  // Spectrum's watch.spectrum.net/livetv is an AngularJS 1.x + UI-Router app.
+  // Calling history.pushState + popstate only re-runs LiveController's
+  // playerService.playStream() (creating an empty <video>), without invoking
+  // playerStreamService.playChannel() — leaving a blank #000304 screen.
+  //
+  // Instead, invoke Spectrum's own in-page channel-switch services (mirroring
+  // miniGuide.playSelectedChannel) via the AngularJS injector, and only send
+  // tune-ack once the new <video> element actually decodes frames.
   function spaTune(tmsid, seq) {
     if (activeTuneCleanup) {
       activeTuneCleanup();
       activeTuneCleanup = null;
     }
+    var myId = ++activeTuneId;
     var w = window.wrappedJSObject;
     var idStr = String(tmsid);
-    var prevUrl = location.pathname + location.search + location.hash;
-    var targetUrl = "/livetv?tmsid=" + encodeURIComponent(idStr);
+    var cancelled = false;
     var done = false;
     var t0 = Date.now();
-    var prevResCount = 0;
-    try { prevResCount = performance.getEntriesByType("resource").length; } catch (e) {}
-    var videos = w.document.querySelectorAll("video");
-    var prevSrcs = [];
-    for (var i = 0; i < videos.length; i++) {
-      try { prevSrcs.push(videos[i].currentSrc || videos[i].src || ""); } catch (e) { prevSrcs.push(""); }
-    }
+    pausedByNative = false;
 
-    var listeners = [];
     var poll = null;
     var stopTimer = null;
+    var watchedVideo = null;
+    var onPlayingEvt = null;
 
     function cleanup() {
+      cancelled = true;
       if (poll) { clearInterval(poll); poll = null; }
       if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
-      for (var idx = 0; idx < listeners.length; idx++) {
-        try { listeners[idx][0].removeEventListener(listeners[idx][1], onVideoSignal); } catch (err) {}
+      if (watchedVideo && onPlayingEvt) {
+        try { watchedVideo.removeEventListener("playing", onPlayingEvt); } catch (err) {}
       }
-      listeners = [];
-      activeTuneCleanup = null;
+      watchedVideo = null;
+      onPlayingEvt = null;
+      if (activeTuneCleanup === cleanup) activeTuneCleanup = null;
     }
 
-    function confirm(via) {
-      if (done) return;
+    function failTune(reason) {
+      if (done || cancelled || myId !== activeTuneId) return;
       done = true;
       cleanup();
-      setVideoPaused(false);
-      postBg({ type: "tune-ack", seq: seq, tmsid: tmsid, via: via, ms: Date.now() - t0 });
+      postBg({
+        type: "tune-fail",
+        seq: seq,
+        tmsid: tmsid,
+        reason: String(reason || "unknown").slice(0, 120),
+        ms: Date.now() - t0
+      });
     }
 
-    function onVideoSignal(ev) {
-      confirm("video-" + ev.type);
-    }
-
-    for (var j = 0; j < videos.length; j++) {
-      var evs = ["emptied", "loadstart", "loadedmetadata"];
-      for (var e = 0; e < evs.length; e++) {
-        try {
-          videos[j].addEventListener(evs[e], onVideoSignal, { once: true });
-          listeners.push([videos[j], evs[e]]);
-        } catch (err) {}
-      }
-    }
-
-    poll = setInterval(function () {
-      if (done) return;
-      try {
-        var curVideos = w.document.querySelectorAll("video");
-        for (var k = 0; k < curVideos.length; k++) {
-          var cs = curVideos[k].currentSrc || curVideos[k].src || "";
-          if (cs && cs !== (prevSrcs[k] || "")) {
-            confirm("video-src");
-            return;
-          }
-        }
-        var entries = performance.getEntriesByType("resource");
-        for (var r = prevResCount; r < entries.length; r++) {
-          var name = entries[r].name || "";
-          if (name.indexOf(idStr) !== -1) {
-            confirm("net-tmsid");
-            return;
-          }
-        }
-      } catch (err) {}
-    }, 60);
-
-    // If the SPA did not react within 650 ms, restore the URL so the native
-    // 750 ms fallback loadUri always sees a clean navigation.
-    stopTimer = setTimeout(function () {
-      if (!done) {
-        var curResCount = 0;
-        var curVidCount = 0;
-        try { curResCount = performance.getEntriesByType("resource").length - prevResCount; } catch (err) {}
-        try { curVidCount = w.document.querySelectorAll("video").length; } catch (err) {}
-        try { w.history.replaceState(w.history.state, "", prevUrl); } catch (err) {}
-        postBg({
-          type: "log",
-          msg: "spa timeout seq=" + seq + " tmsid=" + idStr + " videos=" + curVidCount + " newRes=" + curResCount
-        });
-      }
+    function confirmPlaying(via, v) {
+      if (done || cancelled || myId !== activeTuneId) return;
+      done = true;
       cleanup();
-    }, 650);
+      var vw = 0, vh = 0;
+      try {
+        if (v) {
+          vw = v.videoWidth || 0;
+          vh = v.videoHeight || 0;
+          if (!pausedByNative) v.muted = false;
+        }
+      } catch (e) {}
+      postBg({
+        type: "tune-ack",
+        seq: seq,
+        tmsid: tmsid,
+        via: via,
+        ms: Date.now() - t0,
+        w: vw,
+        h: vh
+      });
+    }
 
     activeTuneCleanup = cleanup;
 
-    try {
-      w.history.pushState(w.history.state, "", targetUrl);
-      w.dispatchEvent(new w.PopStateEvent("popstate", cloneInto({ state: w.history.state }, w)));
-    } catch (err) {
-      postBg({ type: "log", msg: "spa pushState error: " + (err && err.message ? err.message : err) });
-    }
+    (async function run() {
+      var ng = w.angular;
+      if (!ng || typeof ng.element !== "function") {
+        failTune("no-angular");
+        return;
+      }
+      var injector = null;
+      try { injector = ng.element(w.document.body).injector(); } catch (e) {}
+      if (!injector) {
+        try {
+          var rootEl = w.document.querySelector("[ng-app], .ng-scope");
+          if (rootEl) injector = ng.element(rootEl).injector();
+        } catch (e) {}
+      }
+      if (!injector || typeof injector.get !== "function") {
+        failTune("no-injector");
+        return;
+      }
+
+      var $state, miniGuideData, playerService, playerStreamService;
+      var $rootScope = null, playerOverlayTimer = null;
+      try {
+        $state = injector.get("$state");
+        miniGuideData = injector.get("miniGuideData");
+        playerService = injector.get("playerService");
+        playerStreamService = injector.get("playerStreamService");
+      } catch (e) {
+        failTune("missing-service:" + errStr(e));
+        return;
+      }
+      try { $rootScope = injector.get("$rootScope"); } catch (e) {}
+      try { playerOverlayTimer = injector.get("playerOverlayTimer"); } catch (e) {}
+
+      var stateName = ($state && $state.current && $state.current.name)
+        ? String($state.current.name) : "";
+      if (stateName !== "ovp.livetv") {
+        failTune("state:" + (stateName || "none"));
+        return;
+      }
+
+      var dataPromise;
+      try {
+        dataPromise = miniGuideData.getData();
+        if ($rootScope && !$rootScope.$$phase && typeof $rootScope.$applyAsync === "function") {
+          $rootScope.$applyAsync();
+        }
+      } catch (e) {
+        failTune("getData-sync:" + errStr(e));
+        return;
+      }
+
+      var data;
+      try {
+        data = await fromPagePromise(w, dataPromise);
+      } catch (e) {
+        failTune("getData:" + errStr(e));
+        return;
+      }
+      if (cancelled || myId !== activeTuneId) return;
+
+      var channels = data && data.channels;
+      var ch = null;
+      var chCount = (channels && typeof channels.length === "number") ? channels.length : 0;
+      for (var i = 0; i < chCount; i++) {
+        var c = channels[i];
+        if (!c) continue;
+        if (String(c.tmsId) === idStr || String(c.tmsGuideId) === idStr) {
+          ch = c;
+          break;
+        }
+      }
+      if (!ch) {
+        failTune("channel-not-found:" + chCount);
+        return;
+      }
+      if (ch.available === false) {
+        failTune("channel-unavailable");
+        return;
+      }
+
+      // Channel found in the live AngularJS app: notify native to extend the
+      // watchdog for DRM license + first decoded video frame.
+      postBg({ type: "tune-started", seq: seq, tmsid: tmsid, ms: Date.now() - t0 });
+
+      var phase = "init";
+
+      function currentVideo() {
+        return document.querySelector("#spectrum-player video") ||
+          document.querySelector("video");
+      }
+
+      // Fail just inside Kotlin's 4500ms Stage-2 watchdog with phase + video
+      // diagnostics so native falls back to loadUri immediately if anything stalls.
+      stopTimer = setTimeout(function () {
+        if (done || cancelled || myId !== activeTuneId) return;
+        var v = currentVideo();
+        var diag = "timeout:" + phase + "(no-video)";
+        if (v) {
+          try {
+            var merr = (v.error && v.error.code) ? v.error.code : 0;
+            diag = "timeout:" + phase + "(rs=" + (v.readyState || 0) +
+              ",w=" + (v.videoWidth || 0) +
+              ",paused=" + (v.paused ? 1 : 0) +
+              ",err=" + merr + ")";
+          } catch (e) { diag = "timeout:" + phase; }
+        }
+        failTune(diag);
+      }, 4200);
+
+      // Keep Spectrum's mini-guide component state in sync if mounted.
+      try {
+        var mgEl = w.document.querySelector("mini-guide");
+        if (mgEl) {
+          var mgCtrl = ng.element(mgEl).controller("miniGuide");
+          if (mgCtrl) {
+            mgCtrl.focusedChannel = ch;
+            mgCtrl.selectedChannel = ch;
+            mgCtrl.channelSelectedBy = "user";
+          }
+        }
+      } catch (e) {}
+
+      try {
+        if (playerOverlayTimer && typeof playerOverlayTimer.isMiniGuideOpen === "function" &&
+            playerOverlayTimer.isMiniGuideOpen()) {
+          playerOverlayTimer.toggleMiniGuide();
+        }
+      } catch (e) {}
+
+      // Mark user-unmuted so playStream initializes Shaka with audio on.
+      try {
+        if (typeof playerService.userUnmutedPlayer === "function") {
+          playerService.userUnmutedPlayer();
+        }
+      } catch (e) {}
+
+      try {
+        if (typeof miniGuideData.startChannelUpdateTimer === "function") {
+          miniGuideData.startChannelUpdateTimer(ch);
+        }
+      } catch (e) {}
+
+      // Step 1: Tear down old Shaka player and create a fresh <video> element.
+      phase = "playStream";
+      try {
+        var streamOpts = new w.Object();
+        streamOpts.streamType = "LINEAR";
+        if (ch.asset) streamOpts.asset = ch.asset;
+        await fromPagePromise(w, playerService.playStream(streamOpts));
+      } catch (e) {
+        failTune("playStream:" + errStr(e));
+        return;
+      }
+      if (cancelled || myId !== activeTuneId) return;
+
+      // Step 2: Acquire stream URI + Widevine license and load into Shaka.
+      phase = "playChannel";
+      try {
+        var playArgs = new w.Object();
+        playArgs.channel = ch;
+        playArgs.triggeredBy = "user";
+        await fromPagePromise(w, playerStreamService.playChannel(playArgs));
+      } catch (e) {
+        failTune("playChannel:" + errStr(e));
+        return;
+      }
+      if (cancelled || myId !== activeTuneId) return;
+
+      try {
+        if (typeof miniGuideData.setSelectedChannel === "function") {
+          miniGuideData.setSelectedChannel(ch);
+        }
+      } catch (e) {}
+      try {
+        if (playerOverlayTimer && typeof playerOverlayTimer.isMiniGuideOpen === "function" &&
+            playerOverlayTimer.isMiniGuideOpen()) {
+          playerOverlayTimer.toggleMiniGuide();
+        }
+      } catch (e) {}
+      if ($rootScope && !$rootScope.$$phase && typeof $rootScope.$applyAsync === "function") {
+        try { $rootScope.$applyAsync(); } catch (e) {}
+      }
+
+      // Step 3: Verify the new <video> element actually decodes and presents
+      // video frames before confirming tune-ack (never ack an empty player).
+      phase = "waitFrames";
+      var seenTime = null;
+      var nudgedPlay = false;
+
+      function decodedFrameCount(v) {
+        try {
+          if (typeof v.getVideoPlaybackQuality === "function") {
+            var q = v.getVideoPlaybackQuality();
+            if (q && typeof q.totalVideoFrames === "number" && q.totalVideoFrames > 0) {
+              return q.totalVideoFrames;
+            }
+          }
+        } catch (e) {}
+        try {
+          if (typeof v.mozPaintedFrames === "number" && v.mozPaintedFrames > 0) {
+            return v.mozPaintedFrames;
+          }
+        } catch (e) {}
+        return 0;
+      }
+
+      function checkVideo(source) {
+        if (done || cancelled || myId !== activeTuneId) return;
+        var v = currentVideo();
+        if (!v) return;
+
+        if (v !== watchedVideo) {
+          if (watchedVideo && onPlayingEvt) {
+            try { watchedVideo.removeEventListener("playing", onPlayingEvt); } catch (e) {}
+          }
+          watchedVideo = v;
+          onPlayingEvt = function () { checkVideo("ng-playing"); };
+          try { v.addEventListener("playing", onPlayingEvt); } catch (e) {}
+        }
+
+        var rs = 0, vw = 0, vh = 0, paused = true, ct = 0;
+        try {
+          rs = v.readyState || 0;
+          vw = v.videoWidth || 0;
+          vh = v.videoHeight || 0;
+          paused = !!v.paused;
+          ct = v.currentTime || 0;
+        } catch (e) { return; }
+
+        if (rs >= 2 && vw > 0 && vh > 0) {
+          if (paused && !pausedByNative && !nudgedPlay) {
+            nudgedPlay = true;
+            try {
+              v.muted = false;
+              var pp = v.play();
+              if (pp && typeof pp.catch === "function") pp.catch(function () {});
+            } catch (e) {}
+            return;
+          }
+          if (!paused) {
+            if (seenTime === null) seenTime = ct;
+            var frames = decodedFrameCount(v);
+            if (frames > 0) {
+              confirmPlaying(source === "ng-playing" ? "ng-playing" : "ng-frames", v);
+              return;
+            }
+            if (ct > seenTime + 0.05) {
+              confirmPlaying("ng-time", v);
+              return;
+            }
+            if (source === "ng-playing" && rs >= 3) {
+              confirmPlaying("ng-playing", v);
+              return;
+            }
+          }
+        }
+      }
+
+      checkVideo("poll");
+      if (done || cancelled) return;
+
+      poll = setInterval(function () { checkVideo("poll"); }, 60);
+    })().catch(function (err) {
+      failTune("exception:" + errStr(err));
+    });
   }
 
   function handleControlCmd(msg) {
