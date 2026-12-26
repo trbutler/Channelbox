@@ -151,7 +151,7 @@
       });
     }
 
-    function confirmPlaying(via, v) {
+    function confirmPlaying(via, v, detail) {
       if (done || cancelled || myId !== activeTuneId) return;
       done = true;
       cleanup();
@@ -170,7 +170,8 @@
         via: via,
         ms: Date.now() - t0,
         w: vw,
-        h: vh
+        h: vh,
+        detail: detail || ""
       });
     }
 
@@ -258,32 +259,36 @@
 
       // Channel found in the live AngularJS app: notify native to extend the
       // watchdog for DRM license + first decoded video frame.
-      postBg({ type: "tune-started", seq: seq, tmsid: tmsid, ms: Date.now() - t0 });
+      var tLookupEnd = Date.now();
+      var lookupMs = tLookupEnd - t0;
+      postBg({ type: "tune-started", seq: seq, tmsid: tmsid, ms: lookupMs });
 
       var phase = "init";
+      var sawNewSource = false;
 
       function currentVideo() {
         return document.querySelector("#spectrum-player video") ||
           document.querySelector("video");
       }
 
-      // Fail just inside Kotlin's 4500ms Stage-2 watchdog with phase + video
+      // Fail just inside Kotlin's 6500ms Stage-2 watchdog with phase + video
       // diagnostics so native falls back to loadUri immediately if anything stalls.
       stopTimer = setTimeout(function () {
         if (done || cancelled || myId !== activeTuneId) return;
         var v = currentVideo();
-        var diag = "timeout:" + phase + "(no-video)";
+        var diag = "timeout:" + phase + "(no-video,newSrc=" + (sawNewSource ? 1 : 0) + ")";
         if (v) {
           try {
             var merr = (v.error && v.error.code) ? v.error.code : 0;
             diag = "timeout:" + phase + "(rs=" + (v.readyState || 0) +
               ",w=" + (v.videoWidth || 0) +
               ",paused=" + (v.paused ? 1 : 0) +
+              ",newSrc=" + (sawNewSource ? 1 : 0) +
               ",err=" + merr + ")";
           } catch (e) { diag = "timeout:" + phase; }
         }
         failTune(diag);
-      }, 4200);
+      }, 6200);
 
       // Keep Spectrum's mini-guide component state in sync if mounted.
       try {
@@ -305,7 +310,7 @@
         }
       } catch (e) {}
 
-      // Mark user-unmuted so playStream initializes Shaka with audio on.
+      // Mark user-unmuted so Spectrum keeps audio on across channel switches.
       try {
         if (typeof playerService.userUnmutedPlayer === "function") {
           playerService.userUnmutedPlayer();
@@ -318,18 +323,52 @@
         }
       } catch (e) {}
 
-      // Step 1: Tear down old Shaka player and create a fresh <video> element.
-      phase = "playStream";
+      // Step 1: Reuse the live SpectrumPlayerShaka LINEAR instance when already
+      // initialized (setSrc resets per-stream state, refreshes DRM headers/config,
+      // and calls shakaPlayer.load() directly without destroying <video> or Shaka).
+      // Only fall back to full playerService.playStream() teardown/re-init if no
+      // live LINEAR player exists.
+      var existingPlayer = null;
       try {
-        var streamOpts = new w.Object();
-        streamOpts.streamType = "LINEAR";
-        if (ch.asset) streamOpts.asset = ch.asset;
-        await fromPagePromise(w, playerService.playStream(streamOpts));
-      } catch (e) {
-        failTune("playStream:" + errStr(e));
-        return;
+        var playerFactory = injector.get("playerFactory");
+        if (playerFactory && typeof playerFactory.getPlayerImmediate === "function") {
+          var cand = playerFactory.getPlayerImmediate();
+          if (cand && cand.isInitialized && cand.streamType === "LINEAR" &&
+              cand.videoElement && cand.videoElement.isConnected &&
+              typeof cand.setSrc === "function") {
+            existingPlayer = cand;
+          }
+        }
+      } catch (e) {}
+
+      var reused = !!existingPlayer;
+      var prevSrc = "";
+      var prevVideoSource = null;
+
+      if (reused) {
+        try {
+          var pv = currentVideo();
+          if (pv) prevSrc = pv.currentSrc || pv.src || "";
+          prevVideoSource = existingPlayer.videoSource || null;
+          if (!pausedByNative && typeof existingPlayer.setMuted === "function") {
+            existingPlayer.setMuted(false);
+          }
+        } catch (e) {}
+      } else {
+        phase = "playStream";
+        try {
+          var streamOpts = new w.Object();
+          streamOpts.streamType = "LINEAR";
+          if (ch.asset) streamOpts.asset = ch.asset;
+          await fromPagePromise(w, playerService.playStream(streamOpts));
+        } catch (e) {
+          failTune("playStream:" + errStr(e));
+          return;
+        }
+        if (cancelled || myId !== activeTuneId) return;
       }
-      if (cancelled || myId !== activeTuneId) return;
+      var tInitEnd = Date.now();
+      var initMs = tInitEnd - tLookupEnd;
 
       // Step 2: Acquire stream URI + Widevine license and load into Shaka.
       phase = "playChannel";
@@ -343,6 +382,8 @@
         return;
       }
       if (cancelled || myId !== activeTuneId) return;
+      var tChEnd = Date.now();
+      var chMs = tChEnd - tInitEnd;
 
       try {
         if (typeof miniGuideData.setSelectedChannel === "function") {
@@ -359,11 +400,21 @@
         try { $rootScope.$applyAsync(); } catch (e) {}
       }
 
-      // Step 3: Verify the new <video> element actually decodes and presents
-      // video frames before confirming tune-ack (never ack an empty player).
+      // Step 3: Verify the target <video> element actually decodes and presents
+      // frames of the NEW channel before confirming tune-ack. When reusing the
+      // existing <video>, gate on BOTH videoSource change and new MediaSource
+      // currentSrc so frames from the previous channel can never false-confirm.
       phase = "waitFrames";
+      sawNewSource = !reused;
+      var postSrcFrames = 0;
       var seenTime = null;
       var nudgedPlay = false;
+      var viaPrefix = reused ? "ng-reuse-" : "ng-";
+
+      function buildDetail() {
+        var playMs = Date.now() - tChEnd;
+        return "lookup=" + lookupMs + ",init=" + initMs + ",ch=" + chMs + ",play=" + playMs;
+      }
 
       function decodedFrameCount(v) {
         try {
@@ -392,8 +443,27 @@
             try { watchedVideo.removeEventListener("playing", onPlayingEvt); } catch (e) {}
           }
           watchedVideo = v;
-          onPlayingEvt = function () { checkVideo("ng-playing"); };
+          onPlayingEvt = function () { checkVideo("playing"); };
           try { v.addEventListener("playing", onPlayingEvt); } catch (e) {}
+        }
+
+        if (!sawNewSource) {
+          var curSrc = "";
+          var srcObjChanged = false;
+          try { curSrc = v.currentSrc || v.src || ""; } catch (e) {}
+          try {
+            srcObjChanged = !!(existingPlayer && existingPlayer.videoSource &&
+              existingPlayer.videoSource !== prevVideoSource);
+          } catch (e) {}
+          var mediaSrcChanged = curSrc && (prevSrc ? curSrc !== prevSrc : true);
+          if (srcObjChanged && mediaSrcChanged) {
+            sawNewSource = true;
+            seenTime = null;
+            postSrcFrames = decodedFrameCount(v);
+            nudgedPlay = false;
+          } else {
+            return;
+          }
         }
 
         var rs = 0, vw = 0, vh = 0, paused = true, ct = 0;
@@ -417,17 +487,28 @@
           }
           if (!paused) {
             if (seenTime === null) seenTime = ct;
+            var shakaStarted = false;
+            try {
+              if (existingPlayer && typeof existingPlayer.hasPlaybackStarted === "function") {
+                shakaStarted = !!existingPlayer.hasPlaybackStarted();
+              }
+            } catch (e) {}
             var frames = decodedFrameCount(v);
-            if (frames > 0) {
-              confirmPlaying(source === "ng-playing" ? "ng-playing" : "ng-frames", v);
+            if (frames < postSrcFrames) postSrcFrames = frames;
+            if (shakaStarted && (frames > postSrcFrames || frames > 0 || rs >= 3)) {
+              confirmPlaying(viaPrefix + "playing", v, buildDetail());
+              return;
+            }
+            if (frames > postSrcFrames) {
+              confirmPlaying(viaPrefix + (source === "playing" ? "playing" : "frames"), v, buildDetail());
               return;
             }
             if (ct > seenTime + 0.05) {
-              confirmPlaying("ng-time", v);
+              confirmPlaying(viaPrefix + "time", v, buildDetail());
               return;
             }
-            if (source === "ng-playing" && rs >= 3) {
-              confirmPlaying("ng-playing", v);
+            if (source === "playing" && rs >= 3) {
+              confirmPlaying(viaPrefix + "playing", v, buildDetail());
               return;
             }
           }
@@ -437,7 +518,7 @@
       checkVideo("poll");
       if (done || cancelled) return;
 
-      poll = setInterval(function () { checkVideo("poll"); }, 60);
+      poll = setInterval(function () { checkVideo("poll"); }, 50);
     })().catch(function (err) {
       failTune("exception:" + errStr(err));
     });

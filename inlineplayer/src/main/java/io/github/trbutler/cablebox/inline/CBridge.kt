@@ -44,7 +44,7 @@ object CBridge {
     @Volatile private var activePortIsBackground: Boolean = false
     @Volatile var onPortReady: (() -> Unit)? = null
     @Volatile var onTuneStarted: ((seq: Int, tmsid: Long, ms: Long) -> Unit)? = null
-    @Volatile var onTuneAck: ((seq: Int, tmsid: Long, via: String, ms: Long, width: Int, height: Int) -> Unit)? = null
+    @Volatile var onTuneAck: ((seq: Int, tmsid: Long, via: String, ms: Long, width: Int, height: Int, detail: String) -> Unit)? = null
     @Volatile var onTuneFail: ((seq: Int, tmsid: Long, reason: String, ms: Long) -> Unit)? = null
     @Volatile var onNoContent: ((seq: Int, cmd: String, reason: String) -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -154,7 +154,8 @@ object CBridge {
                             val ms = json.optLong("ms", 0L)
                             val width = json.optInt("w", 0)
                             val height = json.optInt("h", 0)
-                            onTuneAck?.invoke(seq, tmsid, via, ms, width, height)
+                            val detail = json.optString("detail", "")
+                            onTuneAck?.invoke(seq, tmsid, via, ms, width, height, detail)
                         }
                         "tune-fail" -> {
                             val seq = json.optInt("seq", -1)

@@ -28,7 +28,7 @@ object WarmSession {
     private const val DESKTOP_UA =
         "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
     private const val SPA_START_FALLBACK_MS = 750L
-    private const val SPA_PLAY_FALLBACK_MS = 4_500L
+    private const val SPA_PLAY_FALLBACK_MS = 6_500L
     private const val PREWARM_PAUSE_DELAY_MS = 3_000L
 
     @Volatile private var runtime: GeckoRuntime? = null
@@ -58,13 +58,14 @@ object WarmSession {
                 }
             }
         }
-        CBridge.onTuneAck = { seq, tmsid, via, ms, width, height ->
+        CBridge.onTuneAck = { seq, tmsid, via, ms, width, height, detail ->
             mainHandler.post {
                 if (seq == tuneSeq.get()) {
                     ackedSeq.set(seq)
                     cancelFallback()
                     val dim = if (width > 0 && height > 0) " ${width}x${height}" else ""
-                    Log.i(TAG, "TUNE spa-ok tmsid=$tmsid via=$via$dim in ${ms}ms")
+                    val info = if (detail.isNotEmpty()) " ($detail)" else ""
+                    Log.i(TAG, "TUNE spa-ok tmsid=$tmsid via=$via$dim in ${ms}ms$info")
                     if (!activityVisible) pauseVideoIfBackground()
                 }
             }
