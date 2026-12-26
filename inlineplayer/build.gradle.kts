@@ -25,6 +25,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // AGP 8.7.3's lintVitalRelease crashes inspecting GeckoView 162's metadata/bytecode;
+    // match app/build.gradle.kts so :inlineplayer:assembleRelease runs cleanly.
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
     // GeckoView 162's AAR declares minCompileSdk 37, which does not exist in the
     // SDK repo yet; the spike proved 36 works. Skip that one metadata check.
     tasks.withType<com.android.build.gradle.internal.tasks.CheckAarMetadataTask>().configureEach {

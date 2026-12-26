@@ -39,6 +39,7 @@ object CBridge {
     @Volatile private var extension: WebExtension? = null
     @Volatile private var appRef: Application? = null
     @Volatile private var activePort: WebExtension.Port? = null
+    @Volatile private var activePortDelegate: WebExtension.PortDelegate? = null
     @Volatile var onPortReady: (() -> Unit)? = null
     @Volatile var onTuneAck: ((seq: Int, tmsid: Long, via: String, ms: Long) -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -106,8 +107,7 @@ object CBridge {
 
     private fun delegate() = object : WebExtension.MessageDelegate {
         override fun onConnect(port: WebExtension.Port) {
-            activePort = port
-            port.setDelegate(object : WebExtension.PortDelegate {
+            val portDelegate = object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                     val json = message as? JSONObject ?: return
                     when (json.optString("type")) {
@@ -130,10 +130,16 @@ object CBridge {
                 }
 
                 override fun onDisconnect(port: WebExtension.Port) {
-                    if (activePort === port) activePort = null
+                    if (activePort === port) {
+                        activePort = null
+                        activePortDelegate = null
+                    }
                     Log.i(TAG, "control port disconnected")
                 }
-            })
+            }
+            activePort = port
+            activePortDelegate = portDelegate
+            port.setDelegate(portDelegate)
             Log.i(TAG, "control port connected")
         }
 

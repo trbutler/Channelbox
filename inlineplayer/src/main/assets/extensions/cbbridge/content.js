@@ -28,13 +28,27 @@
 
   // Persistent native messaging port for low-latency in-page SPA tuning and
   // background <video> pause/resume. Always active on watch.spectrum.net.
+  // Root the port and its listeners on window.__cbControl so SpiderMonkey's
+  // cycle collector cannot reclaim an isolated port <-> listener cycle ~1 s
+  // after page load.
+  var unloading = false;
+  var reconnectAttempts = 0;
+  var reconnectTimer = null;
+  window.addEventListener("pagehide", function () {
+    unloading = true;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  });
+
   function startControlPort() {
+    if (unloading) return;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     var port;
     try {
       port = browser.runtime.connectNative("browser");
     } catch (e) {
       return;
     }
+    var connectedAt = Date.now();
     var activeTuneCleanup = null;
 
     function setVideoPaused(paused) {
@@ -143,7 +157,17 @@
       // 750 ms fallback loadUri always sees a clean navigation.
       stopTimer = setTimeout(function () {
         if (!done) {
+          var curResCount = 0;
+          var curVidCount = 0;
+          try { curResCount = performance.getEntriesByType("resource").length - prevResCount; } catch (err) {}
+          try { curVidCount = w.document.querySelectorAll("video").length; } catch (err) {}
           try { w.history.replaceState(w.history.state, "", prevUrl); } catch (err) {}
+          try {
+            port.postMessage({
+              type: "log",
+              msg: "spa timeout seq=" + seq + " tmsid=" + idStr + " videos=" + curVidCount + " newRes=" + curResCount
+            });
+          } catch (err) {}
         }
         cleanup();
       }, 650);
@@ -158,7 +182,7 @@
       }
     }
 
-    port.onMessage.addListener(function (msg) {
+    function onMessage(msg) {
       if (!msg || typeof msg !== "object") return;
       if (msg.cmd === "tune" && msg.tmsid) {
         spaTune(msg.tmsid, msg.seq || 0);
@@ -167,7 +191,36 @@
       } else if (msg.cmd === "resume") {
         setVideoPaused(false);
       }
-    });
+    }
+
+    function onDisconnect(p) {
+      if (activeTuneCleanup) activeTuneCleanup();
+      if (window.__cbPort === port) {
+        window.__cbPort = null;
+        window.__cbControl = null;
+      }
+      var errMsg = (p && p.error && p.error.message) ? p.error.message
+        : (port && port.error && port.error.message) ? port.error.message : "none";
+      var aliveMs = Date.now() - connectedAt;
+      try {
+        browser.runtime.sendNativeMessage("browser", {
+          type: "log",
+          msg: "control port onDisconnect aliveMs=" + aliveMs + " err=" + errMsg + " unloading=" + unloading
+        }).catch(function () {});
+      } catch (e) {}
+      if (unloading) return;
+      if (aliveMs >= 10000) reconnectAttempts = 0;
+      if (reconnectAttempts < 3) {
+        var delays = [500, 1500, 3000];
+        var wait = delays[reconnectAttempts++];
+        reconnectTimer = setTimeout(startControlPort, wait);
+      }
+    }
+
+    port.onMessage.addListener(onMessage);
+    port.onDisconnect.addListener(onDisconnect);
+    window.__cbPort = port;
+    window.__cbControl = { port: port, onMessage: onMessage, onDisconnect: onDisconnect };
 
     try {
       port.postMessage({ type: "ready", path: location.pathname });
