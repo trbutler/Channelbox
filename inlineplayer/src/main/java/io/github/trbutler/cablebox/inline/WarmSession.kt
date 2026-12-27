@@ -225,7 +225,7 @@ object WarmSession {
         s.open(runtime(app))
         session = s
         CBridge.attachSession(s)
-        tune(startUrl ?: "https://$SPECTRUM_HOST/livetv?tmsid=66268")
+        if (startUrl != null) tune(startUrl)
         return s
     }
 

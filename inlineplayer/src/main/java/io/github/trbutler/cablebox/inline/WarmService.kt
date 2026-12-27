@@ -38,7 +38,7 @@ class WarmService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val url = intent?.getStringExtra(InlinePlayerActivity.EXTRA_URL)
         Log.i(TAG, "WarmService start, prewarm url=$url")
-        WarmSession.ensure(application, url)
+        WarmSession.ensure(application, url ?: "https://watch.spectrum.net/livetv?tmsid=66268")
         return START_STICKY
     }
 
