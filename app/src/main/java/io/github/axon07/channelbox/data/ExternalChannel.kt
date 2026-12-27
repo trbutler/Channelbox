@@ -9,22 +9,23 @@ package io.github.axon07.channelbox.data
  * One number carries a tuning method per [Provider]. The active provider picks the method, and
  * numbers it has none for are hidden from the guide and skipped when surfing.
  */
-/** CB-18: how Spectrum channels play when Spectrum is the active provider. */
-enum class SpectrumMode(val key: String, val label: String) {
-    NATIVE("native", "Spectrum app"),
-    INLINE("inline", "Inline player");
+/** CB-18: how a provider's channels play: in its own app, or in the inline web player. */
+enum class PlayMode(val key: String) {
+    NATIVE("native"),
+    INLINE("inline");
 
-    fun next(): SpectrumMode = entries[(ordinal + 1) % entries.size]
+    fun next(): PlayMode = entries[(ordinal + 1) % entries.size]
 
     companion object {
         val DEFAULT = NATIVE
-        fun fromKey(key: String?): SpectrumMode = entries.firstOrNull { it.key == key } ?: DEFAULT
+        fun fromKey(key: String?): PlayMode = entries.firstOrNull { it.key == key } ?: DEFAULT
     }
 }
 
-enum class Provider(val key: String, val label: String) {
-    YOUTUBE_TV("yttv", "YouTube TV"),
-    SPECTRUM("spectrum", "Spectrum");
+/** [webHome] is what the inline player warms up on when there is no last channel to use. */
+enum class Provider(val key: String, val label: String, val webHome: String) {
+    YOUTUBE_TV("yttv", "YouTube TV", "https://tv.youtube.com/"),
+    SPECTRUM("spectrum", "Spectrum", "https://watch.spectrum.net/livetv?tmsid=66268");
 
     fun next(): Provider = entries[(ordinal + 1) % entries.size]
 
@@ -64,6 +65,13 @@ data class ExternalChannel(
 ) {
 
     fun methodFor(provider: Provider): TuneMethod? = methods[provider]
+
+    /** The page the inline player tunes this channel by, or null when [provider] can't play it on the web. */
+    fun webUrl(provider: Provider): String? = when (val method = methodFor(provider)) {
+        is TuneMethod.YouTubeTv -> "https://tv.youtube.com/watch/" + method.code
+        is TuneMethod.SpectrumChannel -> webTmsId?.let { "https://watch.spectrum.net/livetv?tmsid=$it" }
+        else -> null
+    }
 
     companion object {
         private const val SCHEME = "external://"

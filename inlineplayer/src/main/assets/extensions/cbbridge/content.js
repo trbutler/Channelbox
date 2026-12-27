@@ -2,7 +2,8 @@
 /*
  * Cablebox bridge content script.
  *
- * Runs on https://watch.spectrum.net/*. Inert unless the page URL carries
+ * Runs on https://watch.spectrum.net/* and https://tv.youtube.com/* (there only for
+ * the pause/resume control). Otherwise inert unless the page URL carries
  * cbharvest=1; then it harvests the Spectrum lineup (channel number, name,
  * tmsGuideId) from inside the signed-in web app:
  *
@@ -35,6 +36,13 @@
   var pausedByNative = false;
   var contentPort = null;
   window.addEventListener("pagehide", function () { unloading = true; });
+  // A player that starts after the pause command (slow page load) must stay quiet too.
+  document.addEventListener("playing", function (e) {
+    if (pausedByNative) {
+      e.target.muted = true;
+      e.target.pause();
+    }
+  }, true);
 
   function postBg(msg) {
     if (contentPort) {

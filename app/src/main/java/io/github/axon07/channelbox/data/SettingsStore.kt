@@ -239,7 +239,9 @@ data class AppSettings(
     /** Cablebox: the service that tunes paid (external://tune/) channels. */
     val provider: Provider = Provider.DEFAULT,
     /** CB-18: Spectrum playback route (native app vs inline GeckoView player). */
-    val spectrumMode: SpectrumMode = SpectrumMode.DEFAULT,
+    val spectrumMode: PlayMode = PlayMode.DEFAULT,
+    /** CB-18: the same choice for YouTube TV. */
+    val yttvMode: PlayMode = PlayMode.DEFAULT,
     /** App language ("en" = English). */
     val language: String = "en",
     val refreshHours: Int = 12,
@@ -311,6 +313,9 @@ data class AppSettings(
     /** When movies & shows were last downloaded (they're reloaded less often than channels). */
     val lastVodRefresh: Long = 0L,
 ) {
+    /** CB-18: the active provider's play mode. */
+    val playMode: PlayMode get() = if (provider == Provider.SPECTRUM) spectrumMode else yttvMode
+} {
     /** Minutes between automatic reloads (Custom or the hour choice); 0 = off. */
     val reloadEveryMinutes: Int get() = if (refreshMinutes > 0) refreshMinutes else refreshHours.coerceAtLeast(0) * 60
 
@@ -340,6 +345,7 @@ class SettingsStore(private val context: Context) {
         val CAPTIONS_DEFAULT = booleanPreferencesKey("captions_by_default")
         val PROVIDER = stringPreferencesKey("cablebox_provider")
         val SPECTRUM_MODE = stringPreferencesKey("cablebox_spectrum_mode")
+        val YTTV_MODE = stringPreferencesKey("cablebox_yttv_mode")
         val LANGUAGE = stringPreferencesKey("language")
         val LAST_CHANNEL = stringPreferencesKey("last_channel")
         val LAST_FILTER = stringPreferencesKey("last_filter")
@@ -443,7 +449,8 @@ class SettingsStore(private val context: Context) {
         invertChannelKeys = this[Keys.INVERT_KEYS] ?: false,
         captionsByDefault = this[Keys.CAPTIONS_DEFAULT] ?: false,
         provider = Provider.fromKey(this[Keys.PROVIDER]),
-        spectrumMode = SpectrumMode.fromKey(this[Keys.SPECTRUM_MODE]),
+        spectrumMode = PlayMode.fromKey(this[Keys.SPECTRUM_MODE]),
+        yttvMode = PlayMode.fromKey(this[Keys.YTTV_MODE]),
         language = this[Keys.LANGUAGE] ?: "en",
         refreshHours = this[Keys.REFRESH_HOURS] ?: 12,
         refreshMinutes = this[Keys.REFRESH_MINUTES] ?: 0,
@@ -763,7 +770,9 @@ class SettingsStore(private val context: Context) {
     suspend fun setCaptionsByDefault(on: Boolean) = context.dataStore.edit { it[Keys.CAPTIONS_DEFAULT] = on }
     suspend fun setProvider(provider: Provider) = context.dataStore.edit { it[Keys.PROVIDER] = provider.key }
 
-    suspend fun setSpectrumMode(mode: SpectrumMode) = context.dataStore.edit { it[Keys.SPECTRUM_MODE] = mode.key }
+    suspend fun setPlayMode(provider: Provider, mode: PlayMode) = context.dataStore.edit {
+        it[if (provider == Provider.SPECTRUM) Keys.SPECTRUM_MODE else Keys.YTTV_MODE] = mode.key
+    }
     suspend fun setLanguage(code: String) = context.dataStore.edit { it[Keys.LANGUAGE] = code }
     suspend fun setLastChannel(id: String) = context.dataStore.edit { it[Keys.LAST_CHANNEL] = id }
 

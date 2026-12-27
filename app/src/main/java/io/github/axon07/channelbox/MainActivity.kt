@@ -31,19 +31,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // CB-18: keep the Spectrum web session warm on the last-watched channel
-        // (only when Spectrum Inline mode is active, so YTTV/Native users don't
-        // pay GeckoView RAM overhead).
+        // CB-18: keep the provider's web session warm on the last-watched channel
+        // (only in inline mode, so native-app users don't pay GeckoView RAM overhead).
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val s = runCatching { container.settings.current() }.getOrNull() ?: return@launch
-            if (s.provider != io.github.axon07.channelbox.data.Provider.SPECTRUM ||
-                s.spectrumMode != io.github.axon07.channelbox.data.SpectrumMode.INLINE
-            ) return@launch
-            val tmsid = runCatching {
+            if (s.playMode != io.github.axon07.channelbox.data.PlayMode.INLINE) return@launch
+            val url = runCatching {
                 val last = container.settings.lastChannel()
-                io.github.axon07.channelbox.data.ExternalChannel.parse(last?.streamUrl)?.webTmsId
+                io.github.axon07.channelbox.data.ExternalChannel.parse(last?.streamUrl)?.webUrl(s.provider)
             }.getOrNull()
-            prewarmInline(applicationContext, tmsid)
+            prewarmInline(applicationContext, url ?: s.provider.webHome)
         }
         // CB-13: the resident control service - the web remote's production pipe,
         // so the box never needs a debug-bridge tunnel to be controlled.
@@ -197,15 +194,15 @@ class MainActivity : ComponentActivity() {
         @Volatile
         var onScreen = false
 
-        /** CB-18: start the inline player's warm service on [tmsid] (or its default when null). */
-        fun prewarmInline(context: android.content.Context, tmsid: Long? = null) {
+        /** CB-18: start the inline player's warm service on [url]. */
+        fun prewarmInline(context: android.content.Context, url: String) {
             runCatching {
                 val warm = Intent("io.github.trbutler.cablebox.inline.PREWARM")
                     .setClassName(
                         "io.github.trbutler.cablebox.inline",
                         "io.github.trbutler.cablebox.inline.WarmService"
                     )
-                if (tmsid != null && tmsid > 0L) warm.putExtra("tmsid", tmsid)
+                warm.putExtra("url", url)
                 if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(warm)
                 else context.startService(warm)
             }

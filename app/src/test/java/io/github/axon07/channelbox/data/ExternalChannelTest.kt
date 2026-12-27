@@ -90,4 +90,12 @@ class ExternalChannelTest {
         assertTrue(ExternalChannel.isExternal(channels[0].url))
         assertFalse(ExternalChannel.isExternal(channels[1].url))
     }
+
+    @Test
+    fun inlinePlayerPagePerProvider() {
+        val both = ExternalChannel.parse("external://tune/73?spectrum=73&yttv=HYOkr2hzVz0")!!
+        assertEquals("https://tv.youtube.com/watch/HYOkr2hzVz0", both.webUrl(Provider.YOUTUBE_TV))
+        assertNull(both.webUrl(Provider.SPECTRUM))
+        assertNull(ExternalChannel.parse("external://tune/233?yttv=app:mlb")!!.webUrl(Provider.YOUTUBE_TV))
+    }
 }

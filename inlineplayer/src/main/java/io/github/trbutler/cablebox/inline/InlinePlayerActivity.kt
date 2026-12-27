@@ -17,8 +17,9 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 
 /**
- * CB-18: Spectrum inline player. Hosts watch.spectrum.net in GeckoView and tunes by URL
- * (https://watch.spectrum.net/livetv?tmsid=<tmsGuideId> — proven in the Dec 22 spike).
+ * CB-18: inline player. Hosts watch.spectrum.net or tv.youtube.com in GeckoView and tunes
+ * by URL (https://watch.spectrum.net/livetv?tmsid=<tmsGuideId>, proven in the Dec 22 spike;
+ * https://tv.youtube.com/watch/<code>). Cablebox builds the URLs.
  *
  * The harness owns the keys, like everywhere else in Cablebox: CHANNEL_UP/DOWN surf the
  * web-capable channel list passed in the launch intent, digits tune by channel number,
@@ -26,8 +27,9 @@ import org.mozilla.geckoview.GeckoView
  * reaches for first), BACK/GUIDE return to Cablebox. Everything else (media keys
  * included) goes to the page, whose player registers MediaSession handlers.
  *
- * DRM (media-key-system-access) and autoplay are pre-granted for watch.spectrum.net only,
- * so no permission prompt ever reaches the viewer.
+ * DRM (media-key-system-access) and autoplay are pre-granted for those two hosts only,
+ * so no permission prompt ever reaches the viewer. While a sign-in page is up, only
+ * BACK/GUIDE are claimed, so the viewer can work the page with the remote.
  */
 class InlinePlayerActivity : Activity() {
 
@@ -36,14 +38,11 @@ class InlinePlayerActivity : Activity() {
         const val ACTION_TUNE = "io.github.trbutler.cablebox.INLINE_TUNE"
         const val ACTION_HARVEST = "io.github.trbutler.cablebox.inline.HARVEST"
         const val ACTION_DVR = "io.github.trbutler.cablebox.inline.DVR"
-        const val EXTRA_TMSID = "tmsid"
+        const val EXTRA_URL = "url"
         const val EXTRA_NUMBERS = "numbers"
-        const val EXTRA_TMSIDS = "tmsids"
+        const val EXTRA_URLS = "urls"
         const val EXTRA_NAMES = "names"
         const val EXTRA_INDEX = "index"
-        private const val DESKTOP_UA =
-            "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
-        private const val SPECTRUM_HOST = "watch.spectrum.net"
         private const val SURF_DEBOUNCE_MS = 250L
         private const val DIGIT_COMMIT_FAST_MS = 150L
         private const val DIGIT_COMMIT_SLOW_MS = 1200L
@@ -54,7 +53,7 @@ class InlinePlayerActivity : Activity() {
     private var session: GeckoSession? = null
     private var geckoView: GeckoView? = null
     private var numbers: IntArray = IntArray(0)
-    private var tmsids: LongArray = LongArray(0)
+    private var urls: Array<String> = emptyArray()
     private var names: Array<String> = emptyArray()
     private var index: Int = 0
 
@@ -83,19 +82,19 @@ class InlinePlayerActivity : Activity() {
         setContentView(root)
 
         readSurfList(intent)
-        val start = intent.getLongExtra(EXTRA_TMSID, 0L)
+        val start = intent.getStringExtra(EXTRA_URL)
         WarmSession.onActivityVisible(true)
         // Borrow the warm session (created by WarmService); never closed here.
         try {
             startService(Intent(this, WarmService::class.java).apply {
-                if (start > 0) putExtra(EXTRA_TMSID, start)
+                if (start != null) putExtra(EXTRA_URL, start)
             })
         } catch (e: Exception) { /* warm service is an optimization */ }
         val s = WarmSession.ensure(application, start)
         session = s
         geckoView = view
         view.setSession(s)
-        if (start > 0) tuneTo(tmsid = start)
+        if (start != null) tuneTo(start)
         if (intent.action == ACTION_HARVEST) WarmSession.harvest()
         if (intent.action == ACTION_DVR) WarmSession.dvrProbe()
     }
@@ -120,17 +119,16 @@ class InlinePlayerActivity : Activity() {
         cancelPendingSurf()
         readSurfList(intent)
         WarmSession.onActivityVisible(true)
-        val target = intent.getLongExtra(EXTRA_TMSID, 0L)
-        if (target > 0) tuneTo(tmsid = target)
+        intent.getStringExtra(EXTRA_URL)?.let { tuneTo(it) }
         if (intent.action == ACTION_HARVEST) WarmSession.harvest()
         if (intent.action == ACTION_DVR) WarmSession.dvrProbe()
     }
 
     private fun readSurfList(intent: Intent) {
         numbers = intent.getIntArrayExtra(EXTRA_NUMBERS) ?: IntArray(0)
-        tmsids = intent.getLongArrayExtra(EXTRA_TMSIDS) ?: LongArray(0)
+        urls = intent.getStringArrayExtra(EXTRA_URLS) ?: emptyArray()
         names = intent.getStringArrayExtra(EXTRA_NAMES) ?: emptyArray()
-        index = intent.getIntExtra(EXTRA_INDEX, 0).coerceIn(0, maxOf(0, tmsids.size - 1))
+        index = intent.getIntExtra(EXTRA_INDEX, 0).coerceIn(0, maxOf(0, urls.size - 1))
     }
 
     private fun cancelPendingSurf() {
@@ -138,10 +136,10 @@ class InlinePlayerActivity : Activity() {
         pendingSurf = null
     }
 
-    private fun tuneTo(tmsid: Long) {
+    private fun tuneTo(url: String) {
         cancelPendingSurf()
-        WarmSession.tune(tmsid)
-        val i = tmsids.indexOf(tmsid)
+        WarmSession.tune(url)
+        val i = urls.indexOf(url)
         if (i >= 0) {
             index = i
             flashStatus("${numbers.getOrNull(i) ?: ""} ${names.getOrNull(i) ?: ""}".trim())
@@ -149,16 +147,16 @@ class InlinePlayerActivity : Activity() {
     }
 
     private fun surf(delta: Int) {
-        if (tmsids.isEmpty()) return
+        if (urls.isEmpty()) return
         digitTimeout?.let { handler.removeCallbacks(it) }
         digitTimeout = null
         digitBuffer.setLength(0)
-        index = ((index + delta) % tmsids.size + tmsids.size) % tmsids.size
+        index = ((index + delta) % urls.size + urls.size) % urls.size
         // Update OSD immediately, debounce the actual tune so rapid CH+/CH- bursts
         // only tune the channel the viewer stops on.
         flashStatus("${numbers.getOrNull(index) ?: ""} ${names.getOrNull(index) ?: ""}".trim())
         cancelPendingSurf()
-        val target = tmsids[index]
+        val target = urls[index]
         val task = Runnable {
             pendingSurf = null
             WarmSession.tune(target)
@@ -186,7 +184,7 @@ class InlinePlayerActivity : Activity() {
             digitBuffer.setLength(0)
             if (num != null) {
                 val i = numbers.indexOf(num)
-                if (i >= 0) tuneTo(tmsids[i]) else flashStatus("$num not available inline")
+                if (i >= 0) tuneTo(urls[i]) else flashStatus("$num not available inline")
             }
         }
         digitTimeout = commit
@@ -204,7 +202,7 @@ class InlinePlayerActivity : Activity() {
     // to be dead code. dispatchKeyEvent sits ahead of the view hierarchy, so the
     // harness keys are claimed here (act on DOWN, swallow the matching UP).
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (isHarnessKey(event.keyCode)) {
+        if (isHarnessKey(event.keyCode) && (!WarmSession.signingIn() || isExitKey(event.keyCode))) {
             val isDigit = event.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 ||
                 event.keyCode in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9
             if (event.action == KeyEvent.ACTION_DOWN && (!isDigit || event.repeatCount == 0)) {
@@ -214,6 +212,9 @@ class InlinePlayerActivity : Activity() {
         }
         return super.dispatchKeyEvent(event)
     }
+
+    private fun isExitKey(keyCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_GUIDE || keyCode == KeyEvent.KEYCODE_TV
 
     private fun isHarnessKey(keyCode: Int): Boolean = when (keyCode) {
         KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
@@ -250,7 +251,7 @@ class InlinePlayerActivity : Activity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         // Reached only for keys dispatchKeyEvent did not claim.
-        return if (harnessKey(keyCode)) true else super.onKeyDown(keyCode, event)
+        return if (!WarmSession.signingIn() && harnessKey(keyCode)) true else super.onKeyDown(keyCode, event)
     }
 
     override fun onDestroy() {

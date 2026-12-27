@@ -13,18 +13,21 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * CB-18 warm session: one GeckoRuntime + one GeckoSession for watch.spectrum.net,
+ * CB-18 warm session: one GeckoRuntime + one GeckoSession for the provider's web player,
  * created by WarmService and kept alive for the life of the process. The player
  * activity borrows the session; it never closes it.
  *
- * When the page's CBridge control port is live, channel hops try an in-page SPA
+ * On Spectrum, when the page's CBridge control port is live, channel hops try an in-page SPA
  * route change first (with a bounded loadUri fallback so playback never stalls).
  * While the player activity is in the background, `<video>` is paused via CBridge
  * so the SPA stays hot in RAM without decoding HD DRM video behind the guide.
+ * YouTube TV channel hops load the watch page (no in-page switch yet).
  */
 object WarmSession {
     private const val TAG = "InlinePlayer"
-    const val SPECTRUM_HOST = "watch.spectrum.net"
+    private const val SPECTRUM_HOST = "watch.spectrum.net"
+    private const val YOUTUBE_TV_HOST = "tv.youtube.com"
+    private const val GOOGLE_SIGN_IN_HOST = "accounts.google.com"
     private const val DESKTOP_UA =
         "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
     private const val SPA_START_FALLBACK_MS = 750L
@@ -34,8 +37,9 @@ object WarmSession {
     @Volatile private var runtime: GeckoRuntime? = null
     @Volatile var session: GeckoSession? = null
         private set
-    @Volatile var currentTmsid: Long = 0L
-        private set
+    @Volatile private var currentUrl: String? = null
+    /** Where the page really is, which is not [currentUrl] after a redirect (sign-in). */
+    @Volatile private var location: String? = null
     @Volatile var loaded: Boolean = false
         private set
     @Volatile private var activityVisible: Boolean = false
@@ -166,7 +170,7 @@ object WarmSession {
         }
 
     @Synchronized
-    fun ensure(app: Application, startTmsid: Long): GeckoSession {
+    fun ensure(app: Application, startUrl: String?): GeckoSession {
         session?.let { return it }
         val s = GeckoSession(
             GeckoSessionSettings.Builder()
@@ -177,7 +181,7 @@ object WarmSession {
         s.permissionDelegate = object : GeckoSession.PermissionDelegate {
             override fun onContentPermissionRequest(session: GeckoSession, perm: GeckoSession.PermissionDelegate.ContentPermission): GeckoResult<Int>? {
                 val host = try { android.net.Uri.parse(perm.uri).host } catch (e: Exception) { null }
-                val grant = host == SPECTRUM_HOST && perm.permission in intArrayOf(
+                val grant = (host == SPECTRUM_HOST || host == YOUTUBE_TV_HOST) && perm.permission in intArrayOf(
                     GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS,
                     GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
                     GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE
@@ -196,6 +200,7 @@ object WarmSession {
                 perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
                 hasUserGesture: Boolean,
             ) {
+                location = url
                 Log.i(TAG, "NAV loc=${CBridge.safeOriginPath(url)} gesture=$hasUserGesture")
             }
         }
@@ -220,25 +225,39 @@ object WarmSession {
         s.open(runtime(app))
         session = s
         CBridge.attachSession(s)
-        if (startTmsid > 0) tune(startTmsid)
+        tune(startUrl ?: "https://$SPECTRUM_HOST/livetv?tmsid=66268")
         return s
     }
 
+    /**
+     * True when YouTube TV has sent us to a sign-in or welcome page instead of the channel.
+     * Spectrum keeps the harness keys as before.
+     */
+    fun signingIn(): Boolean {
+        val u = android.net.Uri.parse(location ?: return false)
+        return u.host == GOOGLE_SIGN_IN_HOST ||
+            (u.host == YOUTUBE_TV_HOST && u.path?.startsWith("/watch") != true)
+    }
+
     @Synchronized
-    fun tune(tmsid: Long) {
+    fun tune(url: String) {
         val s = session ?: return
-        if (tmsid == currentTmsid && loaded) {
-            Log.i(TAG, "TUNE skip (already on $tmsid)")
+        if (url == currentUrl && loaded && !signingIn()) {
+            Log.i(TAG, "TUNE skip (already on $url)")
             if (activityVisible) mainHandler.post { resumeVideoIfPaused() }
             return
         }
-        val url = "https://$SPECTRUM_HOST/livetv?tmsid=$tmsid"
+        // Only a Spectrum page can switch to a Spectrum channel in place.
+        val target = android.net.Uri.parse(url)
+        val tmsid = if (target.host == SPECTRUM_HOST &&
+            android.net.Uri.parse(location ?: "").host == SPECTRUM_HOST
+        ) target.getQueryParameter("tmsid")?.toLongOrNull() else null
         val seq = tuneSeq.incrementAndGet()
         pausedInBackground = false
         mainHandler.post { cancelFallback() }
-        if (loaded && CBridge.hasLivePort() && CBridge.spaTune(tmsid, seq)) {
+        if (loaded && tmsid != null && CBridge.hasLivePort() && CBridge.spaTune(tmsid, seq)) {
             Log.i(TAG, "TUNE spa-try $url (seq=$seq)")
-            currentTmsid = tmsid
+            currentUrl = url
             val fallback = Runnable {
                 if (tuneSeq.get() == seq && ackedSeq.get() != seq) {
                     pendingFallback = null
@@ -256,7 +275,7 @@ object WarmSession {
             return
         }
         Log.i(TAG, "TUNE $url")
-        currentTmsid = tmsid
+        currentUrl = url
         loaded = true
         s.loadUri(url)
     }
@@ -272,7 +291,7 @@ object WarmSession {
         tuneSeq.incrementAndGet()
         mainHandler.post { cancelFallback() }
         Log.i(TAG, "DVR load livetv?tmsid=66268&cbdvr=1")
-        currentTmsid = 66268L
+        currentUrl = "https://$SPECTRUM_HOST/livetv?tmsid=66268"
         loaded = true
         s.loadUri("https://$SPECTRUM_HOST/livetv?tmsid=66268&cbdvr=1")
     }
@@ -288,7 +307,7 @@ object WarmSession {
         tuneSeq.incrementAndGet()
         mainHandler.post { cancelFallback() }
         Log.i(TAG, "HARVEST load livetv?tmsid=66268&cbharvest=1")
-        currentTmsid = 66268L
+        currentUrl = "https://$SPECTRUM_HOST/livetv?tmsid=66268"
         loaded = true
         s.loadUri("https://$SPECTRUM_HOST/livetv?tmsid=66268&cbharvest=1")
     }
