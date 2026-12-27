@@ -313,14 +313,14 @@ data class AppSettings(
     /** When movies & shows were last downloaded (they're reloaded less often than channels). */
     val lastVodRefresh: Long = 0L,
 ) {
-    /** CB-18: the active provider's play mode. */
-    val playMode: PlayMode get() = if (provider == Provider.SPECTRUM) spectrumMode else yttvMode
-} {
     /** Minutes between automatic reloads (Custom or the hour choice); 0 = off. */
     val reloadEveryMinutes: Int get() = if (refreshMinutes > 0) refreshMinutes else refreshHours.coerceAtLeast(0) * 60
 
     /** False until at least one playlist has been added (first-run setup). */
     val hasSource: Boolean get() = playlists.isNotEmpty()
+
+    /** CB-18: the active provider's play mode. */
+    val playMode: PlayMode get() = if (provider == Provider.SPECTRUM) spectrumMode else yttvMode
 }
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
