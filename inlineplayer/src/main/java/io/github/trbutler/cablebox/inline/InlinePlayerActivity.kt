@@ -26,7 +26,8 @@ import org.mozilla.geckoview.GeckoView
  * reaches for first), BACK/GUIDE return to Cablebox. Everything else (media keys
  * included) goes to the page, whose player registers MediaSession handlers.
  *
- * DRM (media-key-system-access) and autoplay are pre-granted for watch.spectrum.net only,
+ * DRM (media-key-system-access) and autoplay are pre-granted for watch.spectrum.net
+ * and tv.youtube.com (A2277) only,
  * so no permission prompt ever reaches the viewer.
  */
 class InlinePlayerActivity : Activity() {
@@ -41,6 +42,7 @@ class InlinePlayerActivity : Activity() {
         const val EXTRA_TMSIDS = "tmsids"
         const val EXTRA_NAMES = "names"
         const val EXTRA_INDEX = "index"
+        const val EXTRA_URL = "url"
         private const val DESKTOP_UA =
             "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
         private const val SPECTRUM_HOST = "watch.spectrum.net"
@@ -57,6 +59,7 @@ class InlinePlayerActivity : Activity() {
     private var tmsids: LongArray = LongArray(0)
     private var names: Array<String> = emptyArray()
     private var index: Int = 0
+    private var freeNav = false
 
     private lateinit var statusView: TextView
     private val handler = Handler(Looper.getMainLooper())
@@ -83,6 +86,8 @@ class InlinePlayerActivity : Activity() {
         setContentView(root)
 
         readSurfList(intent)
+        val url = intent.getStringExtra(EXTRA_URL)
+        freeNav = !url.isNullOrBlank()
         val start = intent.getLongExtra(EXTRA_TMSID, 0L)
         WarmSession.onActivityVisible(true)
         // Borrow the warm session (created by WarmService); never closed here.
@@ -96,6 +101,7 @@ class InlinePlayerActivity : Activity() {
         geckoView = view
         view.setSession(s)
         if (start > 0) tuneTo(tmsid = start)
+        if (!url.isNullOrBlank()) WarmSession.loadUrl(url)
         if (intent.action == ACTION_HARVEST) WarmSession.harvest()
         if (intent.action == ACTION_DVR) WarmSession.dvrProbe()
     }
@@ -122,6 +128,11 @@ class InlinePlayerActivity : Activity() {
         WarmSession.onActivityVisible(true)
         val target = intent.getLongExtra(EXTRA_TMSID, 0L)
         if (target > 0) tuneTo(tmsid = target)
+        val newUrl = intent.getStringExtra(EXTRA_URL)
+        if (!newUrl.isNullOrBlank()) {
+            freeNav = true
+            WarmSession.loadUrl(newUrl)
+        }
         if (intent.action == ACTION_HARVEST) WarmSession.harvest()
         if (intent.action == ACTION_DVR) WarmSession.dvrProbe()
     }
@@ -204,6 +215,10 @@ class InlinePlayerActivity : Activity() {
     // to be dead code. dispatchKeyEvent sits ahead of the view hierarchy, so the
     // harness keys are claimed here (act on DOWN, swallow the matching UP).
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Free-navigation mode (EXTRA_URL, e.g. the YouTube TV sign-in): the page
+        // owns the keyboard -- digits are password characters there, not channel
+        // numbers. Only the exit keys stay with the harness.
+        if (freeNav && !isExitKey(event.keyCode)) return super.dispatchKeyEvent(event)
         if (isHarnessKey(event.keyCode)) {
             val isDigit = event.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 ||
                 event.keyCode in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9
@@ -213,6 +228,11 @@ class InlinePlayerActivity : Activity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun isExitKey(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV -> true
+        else -> false
     }
 
     private fun isHarnessKey(keyCode: Int): Boolean = when (keyCode) {

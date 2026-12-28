@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object WarmSession {
     private const val TAG = "InlinePlayer"
     const val SPECTRUM_HOST = "watch.spectrum.net"
+    const val YOUTUBE_TV_HOST = "tv.youtube.com"
     private const val DESKTOP_UA =
         "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
     private const val SPA_START_FALLBACK_MS = 750L
@@ -177,7 +178,7 @@ object WarmSession {
         s.permissionDelegate = object : GeckoSession.PermissionDelegate {
             override fun onContentPermissionRequest(session: GeckoSession, perm: GeckoSession.PermissionDelegate.ContentPermission): GeckoResult<Int>? {
                 val host = try { android.net.Uri.parse(perm.uri).host } catch (e: Exception) { null }
-                val grant = host == SPECTRUM_HOST && perm.permission in intArrayOf(
+                val grant = (host == SPECTRUM_HOST || host == YOUTUBE_TV_HOST) && perm.permission in intArrayOf(
                     GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS,
                     GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
                     GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE
@@ -257,6 +258,23 @@ object WarmSession {
         }
         Log.i(TAG, "TUNE $url")
         currentTmsid = tmsid
+        loaded = true
+        s.loadUri(url)
+    }
+
+    /**
+     * A2277: load an arbitrary URL in the warm session (YouTube TV sign-in /
+     * playback). Reached via the activity's EXTRA_URL route; Spectrum tunes
+     * still go through tune(). Resets the tune bookkeeping so the next
+     * Spectrum tune is never mistaken for "already on this channel".
+     */
+    @Synchronized
+    fun loadUrl(url: String) {
+        val s = session ?: return
+        tuneSeq.incrementAndGet()
+        mainHandler.post { cancelFallback() }
+        Log.i(TAG, "LOAD " + CBridge.safeOriginPath(url))
+        currentTmsid = 0L
         loaded = true
         s.loadUri(url)
     }
