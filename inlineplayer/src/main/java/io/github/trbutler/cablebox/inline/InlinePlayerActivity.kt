@@ -37,12 +37,17 @@ class InlinePlayerActivity : Activity() {
         const val ACTION_TUNE = "io.github.trbutler.cablebox.INLINE_TUNE"
         const val ACTION_HARVEST = "io.github.trbutler.cablebox.inline.HARVEST"
         const val ACTION_DVR = "io.github.trbutler.cablebox.inline.DVR"
-        const val EXTRA_TMSID = "tmsid"
-        const val EXTRA_NUMBERS = "numbers"
-        const val EXTRA_TMSIDS = "tmsids"
-        const val EXTRA_NAMES = "names"
-        const val EXTRA_INDEX = "index"
-        const val EXTRA_URL = "url"
+        const val EXTRA_PROVIDER = InlineTuneContract.EXTRA_PROVIDER
+        const val EXTRA_PROVIDER_REF = InlineTuneContract.EXTRA_PROVIDER_REF
+        const val EXTRA_YTT_ID = InlineTuneContract.EXTRA_YTT_ID
+        const val EXTRA_PROVIDERS = InlineTuneContract.EXTRA_PROVIDERS
+        const val EXTRA_PROVIDER_REFS = InlineTuneContract.EXTRA_PROVIDER_REFS
+        const val EXTRA_TMSID = InlineTuneContract.EXTRA_TMSID
+        const val EXTRA_NUMBERS = InlineTuneContract.EXTRA_NUMBERS
+        const val EXTRA_TMSIDS = InlineTuneContract.EXTRA_TMSIDS
+        const val EXTRA_NAMES = InlineTuneContract.EXTRA_NAMES
+        const val EXTRA_INDEX = InlineTuneContract.EXTRA_INDEX
+        const val EXTRA_URL = InlineTuneContract.EXTRA_URL
         private const val DESKTOP_UA =
             "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
         private const val SPECTRUM_HOST = "watch.spectrum.net"
@@ -55,9 +60,7 @@ class InlinePlayerActivity : Activity() {
 
     private var session: GeckoSession? = null
     private var geckoView: GeckoView? = null
-    private var numbers: IntArray = IntArray(0)
-    private var tmsids: LongArray = LongArray(0)
-    private var names: Array<String> = emptyArray()
+    private var surfEntries: List<InlineTuneContract.SurfEntry> = emptyList()
     private var index: Int = 0
     private var freeNav = false
 
@@ -87,21 +90,27 @@ class InlinePlayerActivity : Activity() {
 
         readSurfList(intent)
         val url = intent.getStringExtra(EXTRA_URL)
-        freeNav = !url.isNullOrBlank()
-        val start = intent.getLongExtra(EXTRA_TMSID, 0L)
+        val startKey = readTarget(intent)
+        // Free-navigation mode only applies to raw EXTRA_URL launches (e.g. sign-in),
+        // never structured guide tunes (Spectrum or YTT).
+        freeNav = startKey == null && !url.isNullOrBlank()
         WarmSession.onActivityVisible(true)
         // Borrow the warm session (created by WarmService); never closed here.
         try {
             startService(Intent(this, WarmService::class.java).apply {
-                if (start > 0) putExtra(EXTRA_TMSID, start)
+                if (startKey != null) {
+                    putExtra(EXTRA_PROVIDER, startKey.provider)
+                    putExtra(EXTRA_PROVIDER_REF, startKey.ref)
+                    if (startKey.tmsidOrZero() > 0L) putExtra(EXTRA_TMSID, startKey.tmsidOrZero())
+                }
             })
         } catch (e: Exception) { /* warm service is an optimization */ }
-        val s = WarmSession.ensure(application, start)
+        val s = WarmSession.ensure(application, startKey)
         session = s
         geckoView = view
         view.setSession(s)
-        if (start > 0) tuneTo(tmsid = start)
-        if (!url.isNullOrBlank()) WarmSession.loadUrl(url)
+        if (startKey != null) tuneTo(startKey)
+        else if (!url.isNullOrBlank()) WarmSession.loadUrl(url)
         if (intent.action == ACTION_HARVEST) WarmSession.harvest()
         if (intent.action == ACTION_DVR) WarmSession.dvrProbe()
     }
@@ -126,10 +135,12 @@ class InlinePlayerActivity : Activity() {
         cancelPendingSurf()
         readSurfList(intent)
         WarmSession.onActivityVisible(true)
-        val target = intent.getLongExtra(EXTRA_TMSID, 0L)
-        if (target > 0) tuneTo(tmsid = target)
+        val target = readTarget(intent)
         val newUrl = intent.getStringExtra(EXTRA_URL)
-        if (!newUrl.isNullOrBlank()) {
+        if (target != null) {
+            freeNav = false
+            tuneTo(target)
+        } else if (!newUrl.isNullOrBlank()) {
             freeNav = true
             WarmSession.loadUrl(newUrl)
         }
@@ -137,11 +148,23 @@ class InlinePlayerActivity : Activity() {
         if (intent.action == ACTION_DVR) WarmSession.dvrProbe()
     }
 
+    private fun readTarget(intent: Intent): InlineTuneContract.TuneKey? =
+        InlineTuneContract.parseTarget(
+            providerExtra = intent.getStringExtra(EXTRA_PROVIDER),
+            providerRefExtra = intent.getStringExtra(EXTRA_PROVIDER_REF),
+            yttIdExtra = intent.getStringExtra(EXTRA_YTT_ID),
+            tmsidExtra = intent.getLongExtra(EXTRA_TMSID, 0L),
+        )
+
     private fun readSurfList(intent: Intent) {
-        numbers = intent.getIntArrayExtra(EXTRA_NUMBERS) ?: IntArray(0)
-        tmsids = intent.getLongArrayExtra(EXTRA_TMSIDS) ?: LongArray(0)
-        names = intent.getStringArrayExtra(EXTRA_NAMES) ?: emptyArray()
-        index = intent.getIntExtra(EXTRA_INDEX, 0).coerceIn(0, maxOf(0, tmsids.size - 1))
+        surfEntries = InlineTuneContract.buildSurfEntries(
+            numbers = intent.getIntArrayExtra(EXTRA_NUMBERS),
+            providers = intent.getStringArrayExtra(EXTRA_PROVIDERS),
+            providerRefs = intent.getStringArrayExtra(EXTRA_PROVIDER_REFS),
+            legacyTmsids = intent.getLongArrayExtra(EXTRA_TMSIDS),
+            names = intent.getStringArrayExtra(EXTRA_NAMES),
+        )
+        index = intent.getIntExtra(EXTRA_INDEX, 0).coerceIn(0, maxOf(0, surfEntries.size - 1))
     }
 
     private fun cancelPendingSurf() {
@@ -149,27 +172,31 @@ class InlinePlayerActivity : Activity() {
         pendingSurf = null
     }
 
-    private fun tuneTo(tmsid: Long) {
+    private fun formatEntryLabel(entry: InlineTuneContract.SurfEntry): String =
+        "${if (entry.number > 0) entry.number.toString() else ""} ${entry.name}".trim()
+
+    private fun tuneTo(key: InlineTuneContract.TuneKey) {
         cancelPendingSurf()
-        WarmSession.tune(tmsid)
-        val i = tmsids.indexOf(tmsid)
+        WarmSession.tune(key)
+        val i = InlineTuneContract.findSurfIndex(surfEntries, key)
         if (i >= 0) {
             index = i
-            flashStatus("${numbers.getOrNull(i) ?: ""} ${names.getOrNull(i) ?: ""}".trim())
+            flashStatus(formatEntryLabel(surfEntries[i]))
         }
     }
 
     private fun surf(delta: Int) {
-        if (tmsids.isEmpty()) return
+        if (surfEntries.isEmpty()) return
         digitTimeout?.let { handler.removeCallbacks(it) }
         digitTimeout = null
         digitBuffer.setLength(0)
-        index = ((index + delta) % tmsids.size + tmsids.size) % tmsids.size
+        index = InlineTuneContract.stepIndex(index, delta, surfEntries.size)
+        val entry = surfEntries[index]
         // Update OSD immediately, debounce the actual tune so rapid CH+/CH- bursts
         // only tune the channel the viewer stops on.
-        flashStatus("${numbers.getOrNull(index) ?: ""} ${names.getOrNull(index) ?: ""}".trim())
+        flashStatus(formatEntryLabel(entry))
         cancelPendingSurf()
-        val target = tmsids[index]
+        val target = entry.key
         val task = Runnable {
             pendingSurf = null
             WarmSession.tune(target)
@@ -196,15 +223,15 @@ class InlinePlayerActivity : Activity() {
             val num = digitBuffer.toString().toIntOrNull()
             digitBuffer.setLength(0)
             if (num != null) {
-                val i = numbers.indexOf(num)
-                if (i >= 0) tuneTo(tmsids[i]) else flashStatus("$num not available inline")
+                val i = InlineTuneContract.findSurfByNumber(surfEntries, num)
+                if (i >= 0) tuneTo(surfEntries[i].key) else flashStatus("$num not available inline")
             }
         }
         digitTimeout = commit
         val num = prefix.toIntOrNull()
-        val exactMatch = num != null && numbers.indexOf(num) >= 0
-        val hasLonger = numbers.any { n ->
-            val s = n.toString()
+        val exactMatch = num != null && InlineTuneContract.findSurfByNumber(surfEntries, num) >= 0
+        val hasLonger = surfEntries.any { e ->
+            val s = e.number.toString()
             s.length > prefix.length && s.startsWith(prefix)
         }
         handler.postDelayed(commit, if (exactMatch && !hasLonger) DIGIT_COMMIT_FAST_MS else DIGIT_COMMIT_SLOW_MS)

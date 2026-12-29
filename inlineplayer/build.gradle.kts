@@ -31,6 +31,9 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
     // GeckoView 162's AAR declares minCompileSdk 37, which does not exist in the
     // SDK repo yet; the spike proved 36 works. Skip that one metadata check.
     tasks.withType<com.android.build.gradle.internal.tasks.CheckAarMetadataTask>().configureEach {
@@ -46,6 +49,7 @@ kotlin {
 
 dependencies {
     implementation("org.mozilla.geckoview:geckoview-armeabi-v7a:162.0.20261218144139")
+    testImplementation("junit:junit:4.13.2")
 }
 
 // Same pins as the proven spike: GeckoView 162's transitive AndroidX/Kotlin

@@ -36,9 +36,19 @@ class WarmService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val tmsid = intent?.getLongExtra(InlinePlayerActivity.EXTRA_TMSID, 0L) ?: 0L
-        Log.i(TAG, "WarmService start, prewarm tmsid=$tmsid")
-        WarmSession.ensure(application, if (tmsid > 0) tmsid else 66268L)
+        val key = intent?.let {
+            InlineTuneContract.parseTarget(
+                providerExtra = it.getStringExtra(InlinePlayerActivity.EXTRA_PROVIDER),
+                providerRefExtra = it.getStringExtra(InlinePlayerActivity.EXTRA_PROVIDER_REF),
+                yttIdExtra = it.getStringExtra(InlinePlayerActivity.EXTRA_YTT_ID),
+                tmsidExtra = it.getLongExtra(InlinePlayerActivity.EXTRA_TMSID, 0L),
+            )
+        } ?: InlineTuneContract.TuneKey(
+            InlineTuneContract.PROVIDER_SPECTRUM,
+            InlineTuneContract.DEFAULT_SPECTRUM_TMSID.toString(),
+        )
+        Log.i(TAG, "WarmService start, prewarm ${key.provider}:${key.ref}")
+        WarmSession.ensure(application, key)
         return START_STICKY
     }
 

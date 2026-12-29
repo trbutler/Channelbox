@@ -35,6 +35,8 @@ object WarmSession {
     @Volatile private var runtime: GeckoRuntime? = null
     @Volatile var session: GeckoSession? = null
         private set
+    @Volatile var currentKey: InlineTuneContract.TuneKey? = null
+        private set
     @Volatile var currentTmsid: Long = 0L
         private set
     @Volatile var loaded: Boolean = false
@@ -167,7 +169,11 @@ object WarmSession {
         }
 
     @Synchronized
-    fun ensure(app: Application, startTmsid: Long): GeckoSession {
+    fun ensure(app: Application, startTmsid: Long): GeckoSession =
+        ensure(app, InlineTuneContract.spectrumKey(startTmsid))
+
+    @Synchronized
+    fun ensure(app: Application, startKey: InlineTuneContract.TuneKey?): GeckoSession {
         session?.let { return it }
         val s = GeckoSession(
             GeckoSessionSettings.Builder()
@@ -221,52 +227,92 @@ object WarmSession {
         s.open(runtime(app))
         session = s
         CBridge.attachSession(s)
-        if (startTmsid > 0) tune(startTmsid)
+        if (startKey != null) tune(startKey)
         return s
     }
 
     @Synchronized
     fun tune(tmsid: Long) {
+        val key = InlineTuneContract.spectrumKey(tmsid) ?: return
+        tune(key)
+    }
+
+    @Synchronized
+    fun tune(provider: String, ref: String) {
+        val p = InlineTuneContract.normalizeProvider(provider) ?: return
+        tune(InlineTuneContract.TuneKey(p, ref.trim()))
+    }
+
+    /**
+     * A2277: Provider-aware tune entrypoint. Keys "already on this channel"
+     * on (provider, ref) so Spectrum tmsids and YouTube TV watch IDs never
+     * collide across namespaces, and only attempts Spectrum SPA switches when
+     * the session is already on watch.spectrum.net.
+     */
+    @Synchronized
+    fun tune(key: InlineTuneContract.TuneKey) {
         val s = session ?: return
-        if (tmsid == currentTmsid && loaded) {
-            Log.i(TAG, "TUNE skip (already on $tmsid)")
+        val url = key.watchUrl() ?: run {
+            Log.w(TAG, "TUNE ignored invalid target provider=${key.provider}")
+            return
+        }
+        if (key == currentKey && loaded) {
+            Log.i(TAG, "TUNE skip (already on ${key.provider}:${key.ref})")
             if (activityVisible) mainHandler.post { resumeVideoIfPaused() }
             return
         }
-        val url = "https://$SPECTRUM_HOST/livetv?tmsid=$tmsid"
+        val prevProvider = currentKey?.provider
         val seq = tuneSeq.incrementAndGet()
         pausedInBackground = false
         mainHandler.post { cancelFallback() }
-        if (loaded && CBridge.hasLivePort() && CBridge.spaTune(tmsid, seq)) {
-            Log.i(TAG, "TUNE spa-try $url (seq=$seq)")
-            currentTmsid = tmsid
-            val fallback = Runnable {
-                if (tuneSeq.get() == seq && ackedSeq.get() != seq) {
-                    pendingFallback = null
-                    Log.i(TAG, "TUNE spa-fallback->loadUri $url (seq=$seq)")
-                    s.loadUri(url)
+
+        when (key.provider) {
+            InlineTuneContract.PROVIDER_SPECTRUM -> {
+                val tmsid = key.tmsidOrZero()
+                if (tmsid <= 0L) return
+                if (loaded && prevProvider == InlineTuneContract.PROVIDER_SPECTRUM &&
+                    CBridge.hasLivePort() && CBridge.spaTune(tmsid, seq)
+                ) {
+                    Log.i(TAG, "TUNE spa-try $url (seq=$seq)")
+                    currentKey = key
+                    currentTmsid = tmsid
+                    val fallback = Runnable {
+                        if (tuneSeq.get() == seq && ackedSeq.get() != seq) {
+                            pendingFallback = null
+                            Log.i(TAG, "TUNE spa-fallback->loadUri $url (seq=$seq)")
+                            s.loadUri(url)
+                        }
+                    }
+                    mainHandler.post {
+                        cancelFallback()
+                        if (tuneSeq.get() == seq && ackedSeq.get() != seq) {
+                            pendingFallback = fallback
+                            mainHandler.postDelayed(fallback, SPA_START_FALLBACK_MS)
+                        }
+                    }
+                    return
                 }
+                Log.i(TAG, "TUNE $url")
+                currentKey = key
+                currentTmsid = tmsid
+                loaded = true
+                s.loadUri(url)
             }
-            mainHandler.post {
-                cancelFallback()
-                if (tuneSeq.get() == seq && ackedSeq.get() != seq) {
-                    pendingFallback = fallback
-                    mainHandler.postDelayed(fallback, SPA_START_FALLBACK_MS)
-                }
+            InlineTuneContract.PROVIDER_YTT -> {
+                Log.i(TAG, "TUNE ytt ${key.ref} -> ${CBridge.safeOriginPath(url)}")
+                currentKey = key
+                currentTmsid = 0L
+                loaded = true
+                s.loadUri(url)
             }
-            return
         }
-        Log.i(TAG, "TUNE $url")
-        currentTmsid = tmsid
-        loaded = true
-        s.loadUri(url)
     }
 
     /**
      * A2277: load an arbitrary URL in the warm session (YouTube TV sign-in /
-     * playback). Reached via the activity's EXTRA_URL route; Spectrum tunes
-     * still go through tune(). Resets the tune bookkeeping so the next
-     * Spectrum tune is never mistaken for "already on this channel".
+     * playback). Reached via the activity's EXTRA_URL route; Spectrum and YTT
+     * guide tunes go through tune(key). Resets the tune bookkeeping so the next
+     * channel tune is never mistaken for "already on this channel".
      */
     @Synchronized
     fun loadUrl(url: String) {
@@ -274,6 +320,7 @@ object WarmSession {
         tuneSeq.incrementAndGet()
         mainHandler.post { cancelFallback() }
         Log.i(TAG, "LOAD " + CBridge.safeOriginPath(url))
+        currentKey = null
         currentTmsid = 0L
         loaded = true
         s.loadUri(url)
@@ -290,6 +337,7 @@ object WarmSession {
         tuneSeq.incrementAndGet()
         mainHandler.post { cancelFallback() }
         Log.i(TAG, "DVR load livetv?tmsid=66268&cbdvr=1")
+        currentKey = InlineTuneContract.TuneKey(InlineTuneContract.PROVIDER_SPECTRUM, "66268")
         currentTmsid = 66268L
         loaded = true
         s.loadUri("https://$SPECTRUM_HOST/livetv?tmsid=66268&cbdvr=1")
@@ -306,6 +354,7 @@ object WarmSession {
         tuneSeq.incrementAndGet()
         mainHandler.post { cancelFallback() }
         Log.i(TAG, "HARVEST load livetv?tmsid=66268&cbharvest=1")
+        currentKey = InlineTuneContract.TuneKey(InlineTuneContract.PROVIDER_SPECTRUM, "66268")
         currentTmsid = 66268L
         loaded = true
         s.loadUri("https://$SPECTRUM_HOST/livetv?tmsid=66268&cbharvest=1")

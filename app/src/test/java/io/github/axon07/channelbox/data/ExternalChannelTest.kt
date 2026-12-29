@@ -90,4 +90,52 @@ class ExternalChannelTest {
         assertTrue(ExternalChannel.isExternal(channels[0].url))
         assertFalse(ExternalChannel.isExternal(channels[1].url))
     }
+
+    @Test
+    fun parsesVerifiedYttIdAndAppliesInlineRoutingRule() {
+        // Dual-provider channel (35 ESPN): Spectrum default wins over YTT.
+        val espn = ExternalChannel.parse("external://tune/35?spectrum=35&specweb=32645&ytt=Ss3IZh2dQ2Y&yttv=Ss3IZh2dQ2Y")!!
+        assertEquals(32645L, espn.webTmsId)
+        assertEquals("Ss3IZh2dQ2Y", espn.yttId)
+        assertEquals(InlineTarget(InlineProvider.SPECTRUM, "32645"), espn.resolveInlineTarget(Provider.SPECTRUM))
+        assertEquals(InlineTarget(InlineProvider.YTT, "Ss3IZh2dQ2Y"), espn.resolveInlineTarget(Provider.YOUTUBE_TV))
+
+        // Spectrum-unentitled, YTT-verified (696 Hallmark Family, 147 GFAM): rescued by YTT.
+        val hallmarkFamily = ExternalChannel.parse("external://tune/696?spectrum=696&ytt=kEpUfHpFdc4&yttv=kEpUfHpFdc4")!!
+        assertNull(hallmarkFamily.webTmsId)
+        assertEquals("kEpUfHpFdc4", hallmarkFamily.yttId)
+        assertEquals(InlineTarget(InlineProvider.YTT, "kEpUfHpFdc4"), hallmarkFamily.resolveInlineTarget(Provider.SPECTRUM))
+
+        val gfam = ExternalChannel.parse("external://tune/147?spectrum=147&ytt=TCa_PaxJhDs&yttv=TCa_PaxJhDs")!!
+        assertEquals(InlineTarget(InlineProvider.YTT, "TCa_PaxJhDs"), gfam.resolveInlineTarget(Provider.SPECTRUM))
+
+        // Unverified YTT (73 SYFY has yttv= but no ytt=): stays unavailable inline until verified.
+        val syfy = ExternalChannel.parse("external://tune/73?spectrum=73&yttv=HYOkr2hzVz0")!!
+        assertNull(syfy.yttId)
+        assertNull(syfy.resolveInlineTarget(Provider.SPECTRUM))
+
+        // Science 83: Spectrum-only, not entitled online, not on YTT.
+        val science = ExternalChannel.parse("external://tune/83?spectrum=83")!!
+        assertNull(science.resolveInlineTarget(Provider.SPECTRUM))
+
+        // Malformed ytt= rejected.
+        val badYtt = ExternalChannel.parse("external://tune/99?spectrum=99&ytt=bad/id")!!
+        assertNull(badYtt.yttId)
+    }
+
+    @Test
+    fun availabilityInInlineModeIncludesVerifiedYttOnlyChannels() {
+        val yttOnly = "external://tune/2001?ytt=bm_DB8-y0sU&yttv=bm_DB8-y0sU"
+        assertFalse(ExternalChannel.availableOn(yttOnly, Provider.SPECTRUM, inlineEnabled = false))
+        assertTrue(ExternalChannel.availableOn(yttOnly, Provider.SPECTRUM, inlineEnabled = true))
+        assertTrue(ExternalChannel.availableOn(yttOnly, Provider.YOUTUBE_TV, inlineEnabled = false))
+
+        // NewsNation 23 gained verified ytt= even without yttv=.
+        val newsNation = "external://tune/23?spectrum=23&specweb=91096&ytt=ZIzM3eNrylg"
+        assertTrue(ExternalChannel.availableOn(newsNation, Provider.YOUTUBE_TV, inlineEnabled = false))
+        assertEquals(
+            InlineTarget(InlineProvider.SPECTRUM, "91096"),
+            ExternalChannel.parse(newsNation)!!.resolveInlineTarget(Provider.SPECTRUM),
+        )
+    }
 }

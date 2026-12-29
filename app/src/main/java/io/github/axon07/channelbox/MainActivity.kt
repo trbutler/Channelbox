@@ -39,11 +39,12 @@ class MainActivity : ComponentActivity() {
             if (s.provider != io.github.axon07.channelbox.data.Provider.SPECTRUM ||
                 s.spectrumMode != io.github.axon07.channelbox.data.SpectrumMode.INLINE
             ) return@launch
-            val tmsid = runCatching {
+            val target = runCatching {
                 val last = container.settings.lastChannel()
-                io.github.axon07.channelbox.data.ExternalChannel.parse(last?.streamUrl)?.webTmsId
+                io.github.axon07.channelbox.data.ExternalChannel.parse(last?.streamUrl)
+                    ?.resolveInlineTarget(s.provider)
             }.getOrNull()
-            prewarmInline(applicationContext, tmsid)
+            prewarmInline(applicationContext, target)
         }
         // CB-13: the resident control service - the web remote's production pipe,
         // so the box never needs a debug-bridge tunnel to be controlled.
@@ -197,18 +198,40 @@ class MainActivity : ComponentActivity() {
         @Volatile
         var onScreen = false
 
-        /** CB-18: start the inline player's warm service on [tmsid] (or its default when null). */
-        fun prewarmInline(context: android.content.Context, tmsid: Long? = null) {
+        /** CB-18 / A2277: start the inline player's warm service on [target] (or its default when null). */
+        fun prewarmInline(
+            context: android.content.Context,
+            target: io.github.axon07.channelbox.data.InlineTarget? = null,
+        ) {
             runCatching {
                 val warm = Intent("io.github.trbutler.cablebox.inline.PREWARM")
                     .setClassName(
                         "io.github.trbutler.cablebox.inline",
                         "io.github.trbutler.cablebox.inline.WarmService"
                     )
-                if (tmsid != null && tmsid > 0L) warm.putExtra("tmsid", tmsid)
+                if (target != null) {
+                    warm.putExtra("provider", target.provider.key)
+                    warm.putExtra("provider_ref", target.ref)
+                    if (target.provider == io.github.axon07.channelbox.data.InlineProvider.SPECTRUM && target.tmsid > 0L) {
+                        warm.putExtra("tmsid", target.tmsid)
+                    } else if (target.provider == io.github.axon07.channelbox.data.InlineProvider.YTT) {
+                        warm.putExtra("ytt_id", target.ref)
+                    }
+                }
                 if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(warm)
                 else context.startService(warm)
             }
+        }
+
+        /** Legacy overload for callers passing a Spectrum tmsGuideId directly. */
+        fun prewarmInline(context: android.content.Context, tmsid: Long?) {
+            val target = tmsid?.takeIf { it > 0L }?.let {
+                io.github.axon07.channelbox.data.InlineTarget(
+                    io.github.axon07.channelbox.data.InlineProvider.SPECTRUM,
+                    it.toString(),
+                )
+            }
+            prewarmInline(context, target)
         }
 
         /** CB-13: key names the control service can send as real key presses. */

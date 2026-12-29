@@ -21,10 +21,11 @@ class BootReceiver : BroadcastReceiver() {
                 if (s.provider == io.github.axon07.channelbox.data.Provider.SPECTRUM &&
                     s.spectrumMode == io.github.axon07.channelbox.data.SpectrumMode.INLINE
                 ) {
-                    val lastTmsId = runCatching {
-                        io.github.axon07.channelbox.data.ExternalChannel.parse(settings.lastChannel()?.streamUrl)?.webTmsId
+                    val lastTarget = runCatching {
+                        io.github.axon07.channelbox.data.ExternalChannel.parse(settings.lastChannel()?.streamUrl)
+                            ?.resolveInlineTarget(s.provider)
                     }.getOrNull()
-                    io.github.axon07.channelbox.MainActivity.prewarmInline(context.applicationContext, lastTmsId)
+                    io.github.axon07.channelbox.MainActivity.prewarmInline(context.applicationContext, lastTarget)
                 }
                 if (s.startOnBoot) {
                     // The stock launcher starts at the same time and can cover us: keep trying for ~25 s.

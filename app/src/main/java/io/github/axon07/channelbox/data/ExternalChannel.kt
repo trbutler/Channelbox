@@ -34,6 +34,25 @@ enum class Provider(val key: String, val label: String) {
     }
 }
 
+/** A2277: inline player provider identifier sent in INLINE_TUNE intents. */
+enum class InlineProvider(val key: String) {
+    SPECTRUM("spectrum"),
+    YTT("ytt");
+
+    companion object {
+        fun fromKey(key: String?): InlineProvider? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/** A2277: resolved inline playback target keyed by (provider, ref). */
+data class InlineTarget(
+    val provider: InlineProvider,
+    val ref: String,
+) {
+    /** Numeric Spectrum tmsGuideId when provider is SPECTRUM, else 0L. */
+    val tmsid: Long get() = if (provider == InlineProvider.SPECTRUM) ref.toLongOrNull() ?: 0L else 0L
+}
+
 sealed interface TuneMethod {
     /** A YouTube TV live channel, by its watch code (tv.youtube.com/watch?v=<code>). */
     data class YouTubeTv(val code: String) : TuneMethod
@@ -60,10 +79,33 @@ data class ExternalChannel(
     val number: Int,
     val methods: Map<Provider, TuneMethod>,
     /** CB-18: Gracenote tmsGuideId for the inline web player (specweb= in the lineup), when known. */
-    val webTmsId: Long? = null
+    val webTmsId: Long? = null,
+    /** A2277: frame-verified YouTube TV watch ID for the inline web player (ytt= in the lineup), when known. */
+    val yttId: String? = null,
 ) {
 
     fun methodFor(provider: Provider): TuneMethod? = methods[provider]
+
+    /**
+     * A2277 (§3): Provider routing rule for inline playback.
+     *
+     * When [activeProvider] is SPECTRUM (inline mode):
+     *   1. Spectrum inline (`webTmsId`) if entitled/playable on Spectrum web.
+     *   2. Else verified YouTube TV (`yttId`) if present.
+     *   3. Else null (not available inline).
+     *
+     * When [activeProvider] is YOUTUBE_TV:
+     *   1. Verified YouTube TV (`yttId`) if present.
+     *   2. Else null.
+     */
+    fun resolveInlineTarget(activeProvider: Provider): InlineTarget? = when (activeProvider) {
+        Provider.SPECTRUM -> when {
+            webTmsId != null -> InlineTarget(InlineProvider.SPECTRUM, webTmsId.toString())
+            yttId != null -> InlineTarget(InlineProvider.YTT, yttId)
+            else -> null
+        }
+        Provider.YOUTUBE_TV -> yttId?.let { InlineTarget(InlineProvider.YTT, it) }
+    }
 
     companion object {
         private const val SCHEME = "external://"
@@ -77,10 +119,14 @@ data class ExternalChannel(
         fun parse(url: String?): ExternalChannel? {
             if (url == null || !url.startsWith(PREFIX)) return null
             val number = url.substring(PREFIX.length).substringBefore('?').toIntOrNull() ?: return null
-            val webTmsId = url.substringAfter('?', "").split('&')
+            val params = url.substringAfter('?', "").split('&')
+            val webTmsId = params
                 .firstOrNull { it.substringBefore('=') == "specweb" }
                 ?.substringAfter('=', "")?.toLongOrNull()?.takeIf { it > 0 }
-            val methods = url.substringAfter('?', "").split('&').mapNotNull { pair ->
+            val yttId = params
+                .firstOrNull { it.substringBefore('=') == "ytt" }
+                ?.substringAfter('=', "")?.takeIf { code.matches(it) }
+            val methods = params.mapNotNull { pair ->
                 val provider = Provider.entries.firstOrNull { it.key == pair.substringBefore('=') } ?: return@mapNotNull null
                 val value = pair.substringAfter('=', "")
                 val method = when {
@@ -90,12 +136,21 @@ data class ExternalChannel(
                 }
                 method?.let { provider to it }
             }.toMap()
-            return ExternalChannel(number, methods, webTmsId)
+            return ExternalChannel(number, methods, webTmsId, yttId)
         }
 
-        /** Streams play with any provider; external channels only when [provider] has a method for them. */
-        fun availableOn(url: String?, provider: Provider): Boolean =
-            !isExternal(url) || parse(url)?.methodFor(provider) != null
+        /**
+         * Streams play with any provider; external channels play when [provider] has a method
+         * for them, or (when [inlineEnabled] is true) when inline routing resolves a target
+         * (e.g. a verified YTT channel in Spectrum inline mode).
+         */
+        fun availableOn(url: String?, provider: Provider, inlineEnabled: Boolean = false): Boolean {
+            if (!isExternal(url)) return true
+            val parsed = parse(url) ?: return false
+            if (parsed.methodFor(provider) != null) return true
+            if (provider == Provider.YOUTUBE_TV && parsed.yttId != null) return true
+            return inlineEnabled && parsed.resolveInlineTarget(provider) != null
+        }
 
         fun launchSpec(method: TuneMethod): LaunchSpec = when (method) {
             is TuneMethod.YouTubeTv -> LaunchSpec(listOf(KnownApps.YOUTUBE_TV), "https://tv.youtube.com/watch?v=" + method.code)
