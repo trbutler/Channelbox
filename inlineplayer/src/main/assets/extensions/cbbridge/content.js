@@ -144,6 +144,7 @@
       cleanup();
       postBg({
         type: "tune-fail",
+        provider: "spectrum",
         seq: seq,
         tmsid: tmsid,
         reason: String(reason || "unknown").slice(0, 120),
@@ -165,6 +166,7 @@
       } catch (e) {}
       postBg({
         type: "tune-ack",
+        provider: "spectrum",
         seq: seq,
         tmsid: tmsid,
         via: via,
@@ -261,7 +263,7 @@
       // watchdog for DRM license + first decoded video frame.
       var tLookupEnd = Date.now();
       var lookupMs = tLookupEnd - t0;
-      postBg({ type: "tune-started", seq: seq, tmsid: tmsid, ms: lookupMs });
+      postBg({ type: "tune-started", provider: "spectrum", seq: seq, tmsid: tmsid, ms: lookupMs });
 
       var phase = "init";
       var sawNewSource = false;
@@ -555,7 +557,7 @@
       window.__cbContentPort = p;
     } catch (e) {}
 
-    postBg({ type: "ready", path: location.pathname });
+    postBg({ type: "ready", provider: "spectrum", path: location.pathname });
   }
 
   startControlPort();

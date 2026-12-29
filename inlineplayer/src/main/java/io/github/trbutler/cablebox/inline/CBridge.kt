@@ -42,10 +42,11 @@ object CBridge {
     @Volatile private var activePort: WebExtension.Port? = null
     @Volatile private var activePortDelegate: WebExtension.PortDelegate? = null
     @Volatile private var activePortIsBackground: Boolean = false
-    @Volatile var onPortReady: (() -> Unit)? = null
-    @Volatile var onTuneStarted: ((seq: Int, tmsid: Long, ms: Long) -> Unit)? = null
-    @Volatile var onTuneAck: ((seq: Int, tmsid: Long, via: String, ms: Long, width: Int, height: Int, detail: String) -> Unit)? = null
-    @Volatile var onTuneFail: ((seq: Int, tmsid: Long, reason: String, ms: Long) -> Unit)? = null
+    @Volatile private var liveContentProvider: String? = null
+    @Volatile var onPortReady: ((provider: String) -> Unit)? = null
+    @Volatile var onTuneStarted: ((seq: Int, provider: String, ref: String, ms: Long, strategy: String) -> Unit)? = null
+    @Volatile var onTuneAck: ((seq: Int, provider: String, ref: String, via: String, ms: Long, width: Int, height: Int, detail: String) -> Unit)? = null
+    @Volatile var onTuneFail: ((seq: Int, provider: String, ref: String, reason: String, ms: Long) -> Unit)? = null
     @Volatile var onNoContent: ((seq: Int, cmd: String, reason: String) -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val chunks = HashMap<Int, String>()
@@ -55,8 +56,26 @@ object CBridge {
 
     fun hasLivePort(): Boolean = activePort != null
 
+    fun hasLivePortFor(provider: String): Boolean =
+        activePort != null && liveContentProvider == provider
+
     fun spaTune(tmsid: Long, seq: Int): Boolean =
-        sendCommand(JSONObject().put("cmd", "tune").put("tmsid", tmsid).put("seq", seq))
+        sendCommand(
+            JSONObject()
+                .put("cmd", "tune")
+                .put("provider", InlineTuneContract.PROVIDER_SPECTRUM)
+                .put("tmsid", tmsid)
+                .put("seq", seq)
+        )
+
+    fun spaTuneYtt(yttId: String, seq: Int): Boolean =
+        sendCommand(
+            JSONObject()
+                .put("cmd", "tune")
+                .put("provider", InlineTuneContract.PROVIDER_YTT)
+                .put("yttId", yttId)
+                .put("seq", seq)
+        )
 
     fun pauseVideo(): Boolean = sendCommand(JSONObject().put("cmd", "pause"))
 
@@ -133,36 +152,58 @@ object CBridge {
             val portDelegate = object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                     val json = message as? JSONObject ?: return
+                    fun msgProvider(): String {
+                        val raw = json.optString("provider", "")
+                        return InlineTuneContract.normalizeProvider(raw)
+                            ?: if (json.has("yttId")) InlineTuneContract.PROVIDER_YTT
+                            else InlineTuneContract.PROVIDER_SPECTRUM
+                    }
+                    fun msgRef(provider: String): String =
+                        if (provider == InlineTuneContract.PROVIDER_YTT) json.optString("yttId", "")
+                        else json.optLong("tmsid", 0L).toString()
+
                     when (json.optString("type")) {
                         "bg-ready" -> {
                             Log.i(TAG, "background control port ready")
                         }
                         "ready" -> {
-                            Log.i(TAG, "content script ready (${json.optString("path")})")
-                            onPortReady?.invoke()
+                            val prov = msgProvider()
+                            liveContentProvider = prov
+                            Log.i(TAG, "content script ready provider=$prov (${json.optString("path")})")
+                            onPortReady?.invoke(prov)
+                        }
+                        "content-disconnected" -> {
+                            val prov = InlineTuneContract.normalizeProvider(json.optString("provider", ""))
+                            if (prov == null || liveContentProvider == prov) {
+                                liveContentProvider = null
+                            }
                         }
                         "tune-started" -> {
+                            val prov = msgProvider()
                             val seq = json.optInt("seq", -1)
-                            val tmsid = json.optLong("tmsid", 0L)
+                            val ref = msgRef(prov)
                             val ms = json.optLong("ms", 0L)
-                            onTuneStarted?.invoke(seq, tmsid, ms)
+                            val strategy = json.optString("strategy", "")
+                            onTuneStarted?.invoke(seq, prov, ref, ms, strategy)
                         }
                         "tune-ack" -> {
+                            val prov = msgProvider()
                             val seq = json.optInt("seq", -1)
-                            val tmsid = json.optLong("tmsid", 0L)
+                            val ref = msgRef(prov)
                             val via = json.optString("via", "spa")
                             val ms = json.optLong("ms", 0L)
                             val width = json.optInt("w", 0)
                             val height = json.optInt("h", 0)
                             val detail = json.optString("detail", "")
-                            onTuneAck?.invoke(seq, tmsid, via, ms, width, height, detail)
+                            onTuneAck?.invoke(seq, prov, ref, via, ms, width, height, detail)
                         }
                         "tune-fail" -> {
+                            val prov = msgProvider()
                             val seq = json.optInt("seq", -1)
-                            val tmsid = json.optLong("tmsid", 0L)
+                            val ref = msgRef(prov)
                             val reason = json.optString("reason", "unknown")
                             val ms = json.optLong("ms", 0L)
-                            onTuneFail?.invoke(seq, tmsid, reason, ms)
+                            onTuneFail?.invoke(seq, prov, ref, reason, ms)
                         }
                         "no-content" -> {
                             val seq = json.optInt("seq", -1)
@@ -172,7 +213,7 @@ object CBridge {
                             onNoContent?.invoke(seq, cmd, reason)
                         }
                         "paused", "resumed" -> {
-                            Log.i(TAG, "video ${json.optString("type")} (elements=${json.optInt("count", 0)})")
+                            Log.i(TAG, "video ${json.optString("type")} provider=${msgProvider()} (elements=${json.optInt("count", 0)})")
                         }
                         "log" -> Log.i(TAG, "page: ${json.optString("msg").take(300)}")
                     }
@@ -184,6 +225,7 @@ object CBridge {
                         activePort = null
                         activePortDelegate = null
                         activePortIsBackground = false
+                        liveContentProvider = null
                     }
                     Log.i(TAG, "control port disconnected env=$envLabel aliveMs=$aliveMs url=$where")
                 }

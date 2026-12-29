@@ -30,6 +30,7 @@ object WarmSession {
         "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
     private const val SPA_START_FALLBACK_MS = 750L
     private const val SPA_PLAY_FALLBACK_MS = 6_500L
+    private const val YTT_SPA_PLAY_FALLBACK_MS = 8_000L
     private const val PREWARM_PAUSE_DELAY_MS = 3_000L
 
     @Volatile private var runtime: GeckoRuntime? = null
@@ -51,33 +52,42 @@ object WarmSession {
     private var pendingPrewarmPause: Runnable? = null
 
     init {
-        CBridge.onTuneStarted = { seq, tmsid, ms ->
+        CBridge.onTuneStarted = { seq, provider, ref, ms, strategy ->
             mainHandler.post {
                 val fb = pendingFallback
                 if (seq == tuneSeq.get() && ackedSeq.get() != seq && fb != null) {
                     mainHandler.removeCallbacks(fb)
-                    mainHandler.postDelayed(fb, SPA_PLAY_FALLBACK_MS)
-                    Log.i(TAG, "TUNE spa-started tmsid=$tmsid in ${ms}ms (seq=$seq)")
+                    val stage2Ms = if (provider == InlineTuneContract.PROVIDER_YTT) {
+                        YTT_SPA_PLAY_FALLBACK_MS
+                    } else {
+                        SPA_PLAY_FALLBACK_MS
+                    }
+                    mainHandler.postDelayed(fb, stage2Ms)
+                    val strat = if (strategy.isNotEmpty()) " strat=$strategy" else ""
+                    val label = if (provider == InlineTuneContract.PROVIDER_YTT) "yttId=$ref" else "tmsid=$ref"
+                    Log.i(TAG, "TUNE ${provider}-spa-started $label$strat in ${ms}ms (seq=$seq)")
                 }
             }
         }
-        CBridge.onTuneAck = { seq, tmsid, via, ms, width, height, detail ->
+        CBridge.onTuneAck = { seq, provider, ref, via, ms, width, height, detail ->
             mainHandler.post {
                 if (seq == tuneSeq.get()) {
                     ackedSeq.set(seq)
                     cancelFallback()
                     val dim = if (width > 0 && height > 0) " ${width}x${height}" else ""
                     val info = if (detail.isNotEmpty()) " ($detail)" else ""
-                    Log.i(TAG, "TUNE spa-ok tmsid=$tmsid via=$via$dim in ${ms}ms$info")
+                    val label = if (provider == InlineTuneContract.PROVIDER_YTT) "yttId=$ref" else "tmsid=$ref"
+                    Log.i(TAG, "TUNE ${provider}-spa-ok $label via=$via$dim in ${ms}ms$info")
                     if (!activityVisible) pauseVideoIfBackground()
                 }
             }
         }
-        CBridge.onTuneFail = { seq, tmsid, reason, ms ->
+        CBridge.onTuneFail = { seq, provider, ref, reason, ms ->
             mainHandler.post {
                 val fb = pendingFallback
                 if (seq == tuneSeq.get() && ackedSeq.get() != seq && fb != null) {
-                    Log.i(TAG, "TUNE spa-fail tmsid=$tmsid reason=$reason in ${ms}ms -> loadUri (seq=$seq)")
+                    val label = if (provider == InlineTuneContract.PROVIDER_YTT) "yttId=$ref" else "tmsid=$ref"
+                    Log.i(TAG, "TUNE ${provider}-spa-fail $label reason=$reason in ${ms}ms -> loadUri (seq=$seq)")
                     cancelFallback()
                     fb.run()
                 }
@@ -95,7 +105,7 @@ object WarmSession {
                 }
             }
         }
-        CBridge.onPortReady = {
+        CBridge.onPortReady = { _ ->
             mainHandler.post {
                 if (!activityVisible) {
                     // Prewarmed behind the guide: let the SPA finish booting, then
@@ -270,8 +280,9 @@ object WarmSession {
             InlineTuneContract.PROVIDER_SPECTRUM -> {
                 val tmsid = key.tmsidOrZero()
                 if (tmsid <= 0L) return
-                if (loaded && prevProvider == InlineTuneContract.PROVIDER_SPECTRUM &&
-                    CBridge.hasLivePort() && CBridge.spaTune(tmsid, seq)
+                if (loaded && prevProvider != InlineTuneContract.PROVIDER_YTT &&
+                    CBridge.hasLivePortFor(InlineTuneContract.PROVIDER_SPECTRUM) &&
+                    CBridge.spaTune(tmsid, seq)
                 ) {
                     Log.i(TAG, "TUNE spa-try $url (seq=$seq)")
                     currentKey = key
@@ -299,6 +310,29 @@ object WarmSession {
                 s.loadUri(url)
             }
             InlineTuneContract.PROVIDER_YTT -> {
+                if (loaded && prevProvider != InlineTuneContract.PROVIDER_SPECTRUM &&
+                    CBridge.hasLivePortFor(InlineTuneContract.PROVIDER_YTT) &&
+                    CBridge.spaTuneYtt(key.ref, seq)
+                ) {
+                    Log.i(TAG, "TUNE ytt-spa-try ${CBridge.safeOriginPath(url)} (seq=$seq)")
+                    currentKey = key
+                    currentTmsid = 0L
+                    val fallback = Runnable {
+                        if (tuneSeq.get() == seq && ackedSeq.get() != seq) {
+                            pendingFallback = null
+                            Log.i(TAG, "TUNE ytt-spa-fallback->loadUri ${CBridge.safeOriginPath(url)} (seq=$seq)")
+                            s.loadUri(url)
+                        }
+                    }
+                    mainHandler.post {
+                        cancelFallback()
+                        if (tuneSeq.get() == seq && ackedSeq.get() != seq) {
+                            pendingFallback = fallback
+                            mainHandler.postDelayed(fallback, SPA_START_FALLBACK_MS)
+                        }
+                    }
+                    return
+                }
                 Log.i(TAG, "TUNE ytt ${key.ref} -> ${CBridge.safeOriginPath(url)}")
                 currentKey = key
                 currentTmsid = 0L
