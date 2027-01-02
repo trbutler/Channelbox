@@ -58,6 +58,13 @@ AAPT2="$(newest_tool aapt2)"
 
 # --- key (fail fast: without it Gradle would silently use the local debug key,
 # whose signature the test box refuses) ---------------------------------------
+# Per-host key location, outside any checkout, so interactive and non-interactive
+# shells both work with no per-checkout edits (may be overridden by exporting
+# CABLEBOX_SIGNING_ENV or the SIGNING_* variables directly).
+if [ -z "${SIGNING_KEYSTORE_PATH:-}" ]; then
+  SIGNING_ENV="${CABLEBOX_SIGNING_ENV:-$HOME/.config/cablebox/signing.env}"
+  [ -f "$SIGNING_ENV" ] && . "$SIGNING_ENV"
+fi
 [ -n "${SIGNING_KEYSTORE_PATH:-}" ] || fail "SIGNING_KEYSTORE_PATH is not set"
 [ -f "$SIGNING_KEYSTORE_PATH" ] || fail "keystore not found: $SIGNING_KEYSTORE_PATH"
 
