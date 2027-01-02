@@ -202,6 +202,11 @@ cd Channelbox
 
 Every push also builds APKs on GitHub Actions (see the *Actions* tab → *channelbox-apks* artifact).
 
+Signed cablebox release builds (the ones that install over the test box's packages) come from
+`./tools/sign-release.sh`: it runs the gate (unit tests plus both release assemblies) and then proves
+both APKs carry the test box's key, failing otherwise. It needs the shared keystore's `SIGNING_*`
+variables in the environment; see the script header.
+
 ### Installing on a TV box
 
 ```bash

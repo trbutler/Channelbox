@@ -5,6 +5,13 @@ plugins {
 
 // CB-18: the Spectrum inline player lives in its own app module so GeckoView's
 // minSdk 26 / compileSdk 36 requirements never touch the main app (minSdk 21).
+
+// Release APKs that install over the test box's packages use the same shared key
+// as the main app: SIGNING_KEYSTORE_PATH (plus SIGNING_STORE_PASSWORD,
+// SIGNING_KEY_ALIAS and SIGNING_KEY_PASSWORD; see app/build.gradle.kts). Unset,
+// the release falls back to the local debug key, like the main app.
+val releaseKeystore: String? = System.getenv("SIGNING_KEYSTORE_PATH")
+
 android {
     namespace = "io.github.trbutler.cablebox.inline"
     compileSdk = 36
@@ -15,10 +22,22 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            // Same rule as the main app: the shared key when set, else the debug key.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
